@@ -4,11 +4,11 @@ title: RBAC
 
 # Role-Based Access Control
 
-contextdb supports token-based RBAC for multi-tenant deployments. Tokens encode the tenant identity and permissions, and middleware enforces access on every request.
+contextdb supports exact-match token RBAC for multi-tenant deployments via `CONTEXTDB_AUTH_TOKENS` (or `--auth-tokens`). Configured tokens encode tenant identity and permissions, and middleware enforces authentication, tenant isolation, and role checks across REST, GraphQL, gRPC, and Admin API endpoints.
 
 ## Token format
 
-Tokens follow a simple colon-delimited format:
+Tokens follow a colon-delimited format passed as a JSON array in `CONTEXTDB_AUTH_TOKENS`:
 
 ```
 tenant:permissions:secret
@@ -20,21 +20,25 @@ tenant:permissions:secret
 | `permissions` | Comma-separated permission list | `read,write` |
 | `secret` | Authentication secret | `sk-abc123` |
 
-Example tokens:
+Example configuration:
 
+```bash
+export CONTEXTDB_AUTH_TOKENS='[
+  "acme-corp:read:sk-viewer-token",
+  "acme-corp:read,write:sk-editor-token",
+  "acme-corp:admin:sk-admin-token"
+]'
 ```
-acme-corp:read:sk-viewer-token
-acme-corp:read,write:sk-editor-token
-acme-corp:admin:sk-admin-token
-```
+
+Only exact configured tokens are accepted (compared in constant time). Syntactically valid tokens that are not in the configured registry are rejected with `403 Forbidden`.
 
 ## Permissions
 
 | Permission | Allows |
 |:-----------|:-------|
-| `read` | Retrieve, GetNode, Walk, History, NodeHistory, Edges |
-| `write` | Write, WriteBatch, IngestText, LabelSource, AddEdge |
-| `admin` | All operations including source management, snapshots, KV, events |
+| `read` | Retrieve, Query DSL, GetNode, Walk, History, Edges, BeliefDiff, Narrative, Gaps, Consensus |
+| `write` | Write, WriteBatch, IngestText, LabelSource, AddEdge, Feedback, Review decisions, Retract |
+| `admin` | Source management, snapshots, GDPR erasure, KV, events, connectors/webhooks, metrics, pprof, Admin API |
 
 The `admin` permission implies both `read` and `write`.
 
@@ -42,18 +46,19 @@ The `admin` permission implies both `read` and `write`.
 
 ```mermaid
 flowchart TD
-    A[Request arrives] --> B{Authorization header?}
-    B -->|No| C[Anonymous access]
-    C --> D{Read-only endpoint?}
-    D -->|Yes| E[Allow]
-    D -->|No| F[Deny 401]
-    B -->|Yes| G[Parse Bearer token]
-    G --> H{Valid format?}
-    H -->|No| F
-    H -->|Yes| I[Extract tenant + permissions]
-    I --> J{Tenant matches<br/>request namespace?}
-    J -->|No| K[Deny 403]
-    J -->|Yes| L{Has required<br/>permission?}
+    A[Request arrives] --> B{CONTEXTDB_AUTH_TOKENS<br/>configured?}
+    B -->|No| C[Local dev mode:<br/>auth disabled]
+    C --> E[Allow]
+    B -->|Yes| D{Public probe or<br/>static Admin shell?}
+    D -->|Yes: /health, /healthz,<br/>/readyz, GET /admin/| E
+    D -->|No| G{Authorization:<br/>Bearer token?}
+    G -->|No| F[Deny 401]
+    G -->|Yes| H{Exact match in<br/>TokenRegistry?}
+    H -->|No| K[Deny 403]
+    H -->|Yes| I[Bind tenant from token]
+    I --> J{X-Tenant-ID matches<br/>or omitted?}
+    J -->|No| K
+    J -->|Yes| L{Has required<br/>permission for route?}
     L -->|No| K
     L -->|Yes| E
 
@@ -73,7 +78,7 @@ curl -X POST http://localhost:7701/v1/namespaces/my-app/write \
   -d '{"content": "...", "source_id": "..."}'
 ```
 
-The tenant ID from the token is prepended to the namespace: `acme-corp/my-app`.
+The tenant ID from the token is prepended to the namespace: `acme-corp/my-app`. If `X-Tenant-ID` is also sent, it must match the token tenant or the server returns `403`.
 
 ## gRPC usage
 
@@ -86,16 +91,19 @@ md := metadata.Pairs("authorization", "Bearer acme-corp:write:sk-secret")
 ctx := metadata.NewOutgoingContext(ctx, md)
 ```
 
-## Backward compatibility
+## Public endpoints when auth is enabled
 
-Anonymous requests (no `Authorization` header) are permitted for read operations. This preserves backward compatibility with existing deployments. Write and admin operations always require a valid token when RBAC middleware is active.
+When `CONTEXTDB_AUTH_TOKENS` is set, every API request requires a valid token. Only the following endpoints remain public so Kubernetes probes and the browser shell can load:
+
+- `GET /health`, `GET /healthz`, `GET /readyz` on the observe port
+- `GET /admin/` static HTML/JS/CSS assets (every `/admin/api/*` call requires an `admin` bearer token)
 
 ## Tenant isolation
 
-Each tenant's data is isolated by prepending the tenant ID to the namespace. A token for `acme-corp` cannot access data in the `other-corp` tenant, even if the namespace names match.
+Each tenant's data is isolated by prepending the authenticated tenant ID to the namespace across REST, GraphQL, gRPC, and Admin APIs. A token for `acme-corp` cannot read or mutate data in `other-corp`, even when namespace names match.
 
 | Token tenant | Request namespace | Effective namespace | Result |
 |:-------------|:------------------|:--------------------|:-------|
 | `acme-corp` | `my-app` | `acme-corp/my-app` | Allowed |
-| `acme-corp` | `my-app` | `other-corp/my-app` | Denied |
-| (anonymous) | `my-app` | `my-app` | Allowed (read only) |
+| `acme-corp` | `my-app` (`X-Tenant-ID: other-corp`) | rejected | Denied (`403`) |
+| (missing token, auth enabled) | `my-app` | rejected | Denied (`401`) |

@@ -190,7 +190,7 @@ type EventLog interface {
 	Since(ctx context.Context, ns string, after time.Time) ([]Event, error)
 	MarkProcessed(ctx context.Context, eventID uuid.UUID) error
 	// SinceAll returns all events after the given time, regardless of Processed state.
-	// Used by federation replication to ensure no events are missed.
+	// Used by audit and replay callers to ensure no events are missed.
 	SinceAll(ctx context.Context, ns string, after time.Time) ([]Event, error)
 }
 

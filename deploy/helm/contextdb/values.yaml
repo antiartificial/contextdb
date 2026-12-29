@@ -41,6 +41,8 @@ config:
   mode: "embedded"
   dataDir: "/data"
   logLevel: "info"
+  logFormat: "json"
+  maxBodyBytes: ""
 
 auth:
   # Optional JSON array of `tenant:role:secret` tokens; prefer existingSecret in production.
@@ -78,3 +80,25 @@ ingress:
         - path: /
           pathType: Prefix
   tls: []
+
+tls:
+  enabled: false
+  existingSecret: ""
+  certFile: "tls.crt"
+  keyFile: "tls.key"
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+  maxUnavailable: ""
+
+networkPolicy:
+  enabled: false
+  ingressNamespaces: []
+  allowObserveFromAll: false
+
+serviceMonitor:
+  enabled: false
+  interval: "30s"
+  scrapeTimeout: "10s"
+  labels: {}

@@ -68,7 +68,7 @@ This matrix is the implementation contract for the current codebase. "Introduced
 | Snapshot restore reports | Implemented | v0.18 | `operations`, `backup`, `inspectability` | Go client report helpers and `contextdb snapshot import --report` summarize lines, records, vectors, and namespace overrides |
 | Snapshot backup marker | Implemented | v0.19 | `operations`, `backup`, `durability` | `contextdb snapshot export --backup-marker` writes a doctor-compatible marker only after export succeeds |
 | Snapshot diff preview | Implemented | v0.20 | `operations`, `backup`, `inspectability` | Snapshot restore reports classify nodes as new, changed, or unchanged during dry-run and import |
-| Backup runbook | Implemented | v0.21 | `operations`, `backup`, `deployment` | Deployment docs provide scheduled export, restore preview, marker, doctor, launchd, systemd, and Norn check flow |
+| Backup runbook | Implemented | v0.21 | `operations`, `backup`, `deployment` | Deployment docs provide scheduled export, restore preview, marker, doctor, launchd, and systemd check flow |
 | Backup artifact manifest | Implemented | v0.22 | `operations`, `backup`, `audit` | `contextdb snapshot export --manifest` writes a checksummed JSON sidecar with namespace, version, bytes, marker path, and record counts |
 | Backup manifest verify | Implemented | v0.23 | `operations`, `backup`, `audit` | `contextdb snapshot verify --manifest --in` validates checksum, size, and record counts before restore |
 | Restore rehearsal | Implemented | v0.24 | `operations`, `backup`, `audit` | `contextdb snapshot rehearse --manifest --in --namespace` verifies the artifact and returns dry-run restore counts in one preflight report |
@@ -103,10 +103,6 @@ This matrix is the implementation contract for the current codebase. "Introduced
 | Ranking manifest annotation workflow docs | Implemented | v0.86 | `ranking`, `release`, `ci` | Deployment docs include a GitHub Actions recipe for JSON, Markdown, and annotation artifacts |
 | Ranking baseline verification bundle | Implemented | v0.87 | `ranking`, `release`, `audit` | `contextdb eval ranking baseline manifest verify --bundle-dir DIR` writes JSON, Markdown, and annotation files with stable names |
 | Ranking bundle index verifier | Implemented | v0.90 | `ranking`, `release`, `audit` | `contextdb eval ranking baseline manifest bundle verify --index PATH` re-hashes bundle artifacts and checks JSON report status consistency |
-| Mini/Norn deployment notes | Implemented | v0.3 | `operations` | Internal live deployment discovery and health-check docs |
-| Norn registration helper | Implemented | v0.14 | `operations`, `deployment` | `contextdb norn manifest` and `contextdb norn validate` generate and check service entries |
-| Norn live drift check | Implemented | v0.16 | `operations`, `deployment` | `contextdb norn drift` compares expected local service metadata with the live Norn manifest and reports field differences |
-| Norn manifest publish | Implemented | v0.35 | `operations`, `deployment` | `contextdb norn publish --dry-run --report` validates a publish plan by default, with `--execute --publish-url` for explicit HTTP registration |
 | Review escalation rules | Implemented | v0.37 | `review`, `operations` | Review queues can add escalation metadata for aged assigned or snoozed tasks and high-priority source anomaly items |
 | Source quarantine workflow | Implemented | v0.108 | `review`, `operations`, `trust` | `NamespaceHandle.SourceQuarantine` dry-runs or executes label plans for repeatedly refuted, low-trust, or credibility-drifted sources |
 | Review escalation digest | Implemented | v0.38 | `review`, `operations` | Review escalation digests group escalated tasks by owner, source, item type, and escalation level |

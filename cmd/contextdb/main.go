@@ -12,7 +12,6 @@ import (
 
 	"github.com/antiartificial/contextdb/internal/buildinfo"
 	"github.com/antiartificial/contextdb/internal/embedding"
-	"github.com/antiartificial/contextdb/internal/federation"
 	"github.com/antiartificial/contextdb/internal/server"
 	"github.com/antiartificial/contextdb/internal/store/postgres"
 	"github.com/antiartificial/contextdb/pkg/client"
@@ -36,9 +35,6 @@ func main() {
 			return
 		case "doctor":
 			runDoctor(os.Args[2:])
-			return
-		case "norn":
-			runNorn(os.Args[2:])
 			return
 		case "snapshot":
 			runSnapshot(os.Args[2:])
@@ -95,6 +91,8 @@ func runServe(args []string) {
 	restAddr := fs.String("rest-addr", getenv("CONTEXTDB_REST_ADDR", "127.0.0.1:7701"), "REST/GraphQL listen address")
 	obsAddr := fs.String("observe-addr", getenv("CONTEXTDB_OBS_ADDR", "127.0.0.1:7702"), "observability/admin listen address")
 	logLevel := fs.String("log-level", getenv("CONTEXTDB_LOG_LEVEL", "info"), "log level (debug, info, warn, error)")
+	logFormat := fs.String("log-format", getenv("CONTEXTDB_LOG_FORMAT", "text"), "log format (text, json)")
+	maxBodyBytes := fs.Int64("max-body-bytes", int64(parseEnvInt("CONTEXTDB_MAX_BODY_BYTES", 4<<20)), "maximum HTTP request body size in bytes")
 	authTokens := fs.String("auth-tokens", os.Getenv("CONTEXTDB_AUTH_TOKENS"), "JSON array of bearer tokens")
 	dedupDefault, err := parseBoolEnv("CONTEXTDB_DEDUP_WRITES", false)
 	if err != nil {
@@ -119,16 +117,18 @@ func runServe(args []string) {
 		os.Exit(2)
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: parseLogLevel(*logLevel),
-	}))
+	logger, err := newLogger(*logFormat, *logLevel)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
+		os.Exit(2)
+	}
 	slog.SetDefault(logger)
 
 	if fed, err := parseBoolEnv("CONTEXTDB_FEDERATION_ENABLED", false); err != nil {
 		logger.Error("invalid CONTEXTDB_FEDERATION_ENABLED", "error", err)
 		os.Exit(2)
 	} else if fed {
-		logger.Error("federation is experimental and disabled in v1.0; unset CONTEXTDB_FEDERATION_ENABLED")
+		logger.Error("federation was removed in v1.0; use standard Postgres mode for multi-replica deployments and unset CONTEXTDB_FEDERATION_ENABLED")
 		os.Exit(2)
 	}
 
@@ -152,14 +152,14 @@ func runServe(args []string) {
 	}
 
 	if err := runServerLifecycle(opts, server.Config{
-		GRPCAddr:    *grpcAddr,
-		RESTAddr:    *restAddr,
-		ObserveAddr: *obsAddr,
-		AuthTokens:  *authTokens,
-		TLSCertFile: *tlsCert,
-		TLSKeyFile:  *tlsKey,
-		CORSOrigins: splitComma(*corsOrigins),
-		Federation:  federation.Config{Enabled: false},
+		GRPCAddr:     *grpcAddr,
+		RESTAddr:     *restAddr,
+		ObserveAddr:  *obsAddr,
+		AuthTokens:   *authTokens,
+		TLSCertFile:  *tlsCert,
+		TLSKeyFile:   *tlsKey,
+		CORSOrigins:  splitComma(*corsOrigins),
+		MaxBodyBytes: *maxBodyBytes,
 	}, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
@@ -212,6 +212,18 @@ func buildServerEmbedder(provider, baseURL, model string, dims int) (embedding.E
 		return embedding.NewCached(embedding.NewOpenAI(baseURL, "", model, dims), 4096), nil
 	default:
 		return nil, fmt.Errorf("unsupported embed provider %q (expected openai or local)", provider)
+	}
+}
+
+func newLogger(format, level string) (*slog.Logger, error) {
+	opts := &slog.HandlerOptions{Level: parseLogLevel(level)}
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "text":
+		return slog.New(slog.NewTextHandler(os.Stdout, opts)), nil
+	case "json":
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts)), nil
+	default:
+		return nil, fmt.Errorf("unsupported log format %q (expected text or json)", format)
 	}
 }
 

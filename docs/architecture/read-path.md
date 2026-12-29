@@ -15,12 +15,13 @@ sequenceDiagram
     participant EMB as Embedder
     participant ENG as Retrieval Engine
     participant VEC as Vector Search
+    participant LEX as Lexical Search
     participant GRP as Graph Walk
-    participant FUS as Fusion
+    participant FUS as RRF Fusion
     participant RR as Reranker
-    participant SCR as Scorer
+    participant SCR as Scorer & Budget
 
-    App->>NS: Retrieve(vector?, text?, seedIDs, topK, labels?)
+    App->>NS: Retrieve(vector?, text?, seedIDs, topK, maxTokens?, labels?)
 
     alt text provided & embedder configured
         NS->>EMB: Embed(text)
@@ -33,11 +34,14 @@ sequenceDiagram
         ENG->>VEC: Search(vector, topK, labels?)
         VEC-->>ENG: vector candidates
     and
+        ENG->>LEX: SearchText(text, topK, labels?)
+        LEX-->>ENG: lexical candidates
+    and
         ENG->>GRP: Walk(seedIDs, maxDepth)
         GRP-->>ENG: graph candidates
     end
 
-    ENG->>FUS: Fuse(vector_results, graph_results)
+    ENG->>FUS: Fuse(vector, lexical, graph, session)
     FUS-->>ENG: deduplicated candidates
 
     opt reranker configured & text available
@@ -47,11 +51,16 @@ sequenceDiagram
 
     loop for each candidate
         ENG->>SCR: ScoreNode(node, similarity, utility, params)
-        SCR-->>ENG: scored node
+        SCR-->>ENG: scored node + breakdown
+    end
+
+    opt maxTokens > 0 (RetrieveBudgeted)
+        ENG->>SCR: PackWithinTokenBudget(results, maxTokens)
+        SCR-->>ENG: packed results + token accounting
     end
 
     ENG-->>NS: sorted scored results
-    NS-->>App: []Result
+    NS-->>App: []Result / BudgetedResult
 ```
 
 ## Search strategies
@@ -62,8 +71,7 @@ ANN (approximate nearest neighbour) search using the query embedding. Returns ca
 
 - **Memory backend**: brute-force scan
 - **BadgerDB backend**: HNSW index (M=16, efConstruction=200)
-- **Postgres backend**: pgvector `<=>` operator with IVFFlat index
-- **Qdrant backend**: native ANN with label metadata filtering
+- **Postgres backend**: pgvector `<=>` operator in SQL with `pg_trgm` lexical prefiltering
 
 When `Labels` are specified in the request, vector search applies label push-down filtering. Only nodes with all specified labels are returned.
 
@@ -127,7 +135,7 @@ results, _ := ns.Retrieve(ctx, client.RetrieveRequest{
 })
 ```
 
-Label filtering is pushed down to the vector search backend when supported (Qdrant, Postgres). For other backends, it is applied as a post-filter.
+Label filtering is pushed down to the vector search backend when supported (Postgres). For embedded backends, it is applied as a post-filter.
 
 ## Scoring
 

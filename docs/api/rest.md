@@ -395,22 +395,10 @@ curl http://localhost:7701/v1/version
       "description": "Review queue tasks for source credibility drops, low trust thresholds, and repeated refutations."
     },
     {
-      "name": "norn-registration-helper",
-      "status": "stable",
-      "since": "v0.14.0",
-      "description": "CLI helper to generate and validate contextdb Norn manifest entries."
-    },
-    {
       "name": "review-queue-filters",
       "status": "stable",
       "since": "v0.15.0",
       "description": "Review queue filters for task type, source, workflow status, and owner across Go SDK, REST, and GraphQL."
-    },
-    {
-      "name": "norn-live-drift-check",
-      "status": "stable",
-      "since": "v0.16.0",
-      "description": "CLI drift check that compares the expected contextdb Norn manifest entry with the live Norn manifest."
     },
     {
       "name": "snapshot-backup-restore",
@@ -440,7 +428,7 @@ curl http://localhost:7701/v1/version
       "name": "backup-runbook",
       "status": "stable",
       "since": "v0.21.0",
-      "description": "Documented backup workflow for scheduled snapshot export, restore preview, marker checks, and Norn pairing."
+      "description": "Documented backup workflow for scheduled snapshot export, restore preview, and marker checks."
     },
     {
       "name": "backup-artifact-manifest",
@@ -519,12 +507,6 @@ curl http://localhost:7701/v1/version
       "status": "stable",
       "since": "v0.34.0",
       "description": "Snapshot lifecycle index diff compares backup catalogs across runs or hosts for bundle and artifact changes."
-    },
-    {
-      "name": "norn-manifest-publish",
-      "status": "stable",
-      "since": "v0.35.0",
-      "description": "Norn manifest publish validates a dry-run plan by default and can explicitly publish the service entry to a configured Norn endpoint."
     },
     {
       "name": "lifecycle-index-publish",
@@ -982,7 +964,7 @@ curl http://localhost:7701/v1/version
     { "version": 2, "name": "node_fingerprints" }
   ],
   "recommended_docs": "/contextdb/",
-  "release_notes_path": "/contextdb/releases/v0.123.0"
+  "release_notes_path": "/contextdb/releases/v1.0.0"
 }
 ```
 
@@ -1670,7 +1652,7 @@ curl http://localhost:7702/healthz
 
 ## Review and recovery workflows
 
-These endpoints ship in v0.123.0. See the [release recap](../releases/v0.123.0) and [access control](../security/access-control).
+These endpoints ship in `v1.0.0`. See the [v1.0.0 release notes](../releases/v1.0.0) and [access control](../security/access-control).
 
 | Method | Namespace-relative path | Behavior |
 |:--|:--|:--|

@@ -173,4 +173,4 @@ The v0.123.0 reliability and review work unit preceded `v1.0.0`. The local verif
 
 `Passed` means the gate was run during the local release slice before the commit and tag. `Present` means the release contains an automated test that covers the area, even if the table points to the broad suite rather than a single command.
 
-Race and soak checks are not yet mandatory because they are slower and more environment-sensitive. They remain a recommended gate for storage, federation, compaction, or concurrent retrieval changes.
+`go test -race ./...` runs on every pull request in CI. Extended multi-hour soak runs remain a manual or scheduled check for storage, compaction, and concurrent retrieval changes.

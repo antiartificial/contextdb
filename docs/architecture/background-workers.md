@@ -62,35 +62,32 @@ Each semantic node links back to its source episodic nodes via `derived_from` ed
 
 ## Active recall
 
-The recall worker implements a spaced-repetition-inspired mechanism. It periodically probes the vector index with random queries and adjusts node utility scores based on whether they are retrieved.
+The recall worker runs SM-2 spaced repetition over memories that carry recall metadata. On each cycle it scans configured namespaces for due memories (`NextReviewDate <= now`), evaluates retrieval quality against current node state, and updates each node's SM-2 easiness factor, interval, next review date, and utility score.
 
 ### How it works
 
 ```mermaid
 flowchart TD
-    A[Recall cycle] --> B[Generate random<br/>query vectors]
-    B --> C[Run vector search<br/>for each query]
-    C --> D[Retrieved nodes]
-    C --> E[Non-retrieved nodes]
-    D --> F[Boost utility<br/>by BoostAmount]
-    E --> G[Decay utility<br/>by DecayAmount]
-    F --> H[Update node in store]
-    G --> H
+    A[Recall cycle] --> B[Scan namespace for nodes<br/>with NextReviewDate <= now]
+    B --> C{Any due nodes?}
+    C -->|No| D[Skip this cycle]
+    C -->|Yes| E[Cap batch to<br/>MaxReviewsPerCycle]
+    E --> F[Evaluate retrieval quality<br/>for each due node]
+    F --> G[Apply SM-2 update:<br/>easiness, interval, next review]
+    G --> H[Adjust node utility<br/>and persist updated node]
 
     style A fill:#4a9eff,stroke:#333,color:#fff
-    style F fill:#2ecc71,stroke:#333,color:#fff
-    style G fill:#e74c3c,stroke:#333,color:#fff
+    style G fill:#2ecc71,stroke:#333,color:#fff
+    style H fill:#16a085,stroke:#333,color:#fff
 ```
 
 ### Configuration
 
 ```go
 cfg := compact.RecallConfig{
-    Interval:        1 * time.Hour,
-    QueriesPerCycle: 10,
-    BoostAmount:     0.05,
-    DecayAmount:     0.01,
-    Namespaces:      []string{"my-app"},
+    Interval:           1 * time.Hour,
+    MaxReviewsPerCycle: 20,
+    Namespaces:         []string{"my-app"},
 }
 
 worker := compact.NewRecallWorker(graph, vecs, cfg, logger)
@@ -101,10 +98,8 @@ defer worker.Stop()
 | Field | Type | Default | Description |
 |:------|:-----|:--------|:------------|
 | `Interval` | `time.Duration` | `1h` | How often the recall cycle runs |
-| `QueriesPerCycle` | `int` | `10` | Number of random probes per cycle |
-| `BoostAmount` | `float64` | `0.05` | Utility increase for retrieved nodes |
-| `DecayAmount` | `float64` | `0.01` | Utility decrease for unretrieved nodes |
-| `Namespaces` | `[]string` | `[]` | Which namespaces to process |
+| `MaxReviewsPerCycle` | `int` | `20` | Maximum due memories reviewed per cycle |
+| `Namespaces` | `[]string` | `[]` | Which namespaces to process (must be explicit) |
 
 ### Effect on retrieval
 

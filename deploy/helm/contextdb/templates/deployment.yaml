@@ -47,7 +47,7 @@ spec:
             {{- with .Values.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- if or .Values.postgres.existingSecret .Values.auth.existingSecret .Values.extraEnv }}
+          {{- if or .Values.postgres.existingSecret .Values.auth.existingSecret .Values.tls.enabled .Values.extraEnv }}
           env:
             {{- if .Values.postgres.existingSecret }}
             - name: CONTEXTDB_DSN
@@ -62,6 +62,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.auth.existingSecret }}
                   key: {{ .Values.auth.existingSecretKey }}
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: CONTEXTDB_TLS_CERT
+              value: {{ printf "/etc/contextdb/tls/%s" (.Values.tls.certFile | default "tls.crt") | quote }}
+            - name: CONTEXTDB_TLS_KEY
+              value: {{ printf "/etc/contextdb/tls/%s" (.Values.tls.keyFile | default "tls.key") | quote }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -81,6 +87,9 @@ spec:
             httpGet:
               path: /healthz
               port: observe
+              {{- if .Values.tls.enabled }}
+              scheme: HTTPS
+              {{- end }}
             initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 5
@@ -89,20 +98,37 @@ spec:
             httpGet:
               path: /readyz
               port: observe
+              {{- if .Values.tls.enabled }}
+              scheme: HTTPS
+              {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.persistence.enabled }}
+          {{- if or .Values.persistence.enabled .Values.tls.enabled }}
           volumeMounts:
+            {{- if .Values.persistence.enabled }}
             - name: data
               mountPath: {{ .Values.config.dataDir }}
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/contextdb/tls
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if .Values.persistence.enabled }}
+      {{- if or .Values.persistence.enabled .Values.tls.enabled }}
       volumes:
+        {{- if .Values.persistence.enabled }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "contextdb.fullname" . }}
+        {{- end }}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ required "tls.existingSecret is required when tls.enabled is true" .Values.tls.existingSecret }}
+        {{- end }}
       {{- end }}
