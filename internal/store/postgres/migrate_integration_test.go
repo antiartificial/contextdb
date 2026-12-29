@@ -112,8 +112,48 @@ func TestUpgradeExistingSchemaAddsLexicalIndex(t *testing.T) {
 		_ = pool.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'idx_nodes_lexical_trgm'`, schema).Scan(&def)
 		t.Fatalf("query plan does not use lexical index:\n%s\nindex: %s", plan.String(), def)
 	}
-	got, err := g.SearchText(ctx, store.TextQuery{Namespace: schema, Text: "INV-77", ValidAt: time.Now(), KnownAt: time.Now()})
+	got, err := g.SearchText(ctx, store.TextQuery{Namespace: schema, Text: "what is invoice INV-77", ValidAt: time.Now(), KnownAt: time.Now()})
 	if err != nil || len(got) != 1 || got[0].Node.ID != node.ID {
 		t.Fatalf("pre-upgrade node retrieval: %+v, %v", got, err)
+	}
+}
+
+func TestMigratorConcurrentUpSerializesCleanly(t *testing.T) {
+	dsn := os.Getenv("CONTEXTDB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("CONTEXTDB_TEST_POSTGRES_DSN is required")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "contextdb_conc_" + uuid.NewString()[:8]
+	if _, err := admin.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), `DROP SCHEMA `+schema+` CASCADE`) })
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			errs <- NewMigrator(pool).Up(ctx)
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent migrator.Up failed: %v", err)
+		}
 	}
 }

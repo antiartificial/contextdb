@@ -735,11 +735,24 @@ func (s *GRPCService) handleUpsertNodeIfVersion(srv interface{}, ctx context.Con
 	}{Updated: updated}, nil
 }
 
+func scopeNamespace(ctx context.Context, ns string) string {
+	if tenant := TenantFromContext(ctx); tenant != "" {
+		return tenant + "/" + ns
+	}
+	return ns
+}
+
 func (s *GRPCService) handleUpsertNodeAndEdgeIfVersion(srv interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
 	var req grpcUpsertNodeAndEdgeIfVersionReq
 	if err := dec(&req); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if req.Edge.Namespace != "" && req.Edge.Namespace != req.Node.Namespace {
+		return nil, status.Error(codes.InvalidArgument, "edge namespace must match node namespace")
+	}
+	scoped := scopeNamespace(ctx, req.Node.Namespace)
+	req.Node.Namespace = scoped
+	req.Edge.Namespace = scoped
 	atomic, ok := s.graph.(store.AtomicNodeEdgeStore)
 	if !ok {
 		return nil, status.Error(codes.Unimplemented, "atomic node and edge updates unavailable")

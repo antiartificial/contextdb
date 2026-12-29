@@ -140,12 +140,30 @@ func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	patterns := make([]string, 0, len(terms))
-	for _, term := range terms {
-		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(term)
-		patterns = append(patterns, "%"+escaped+"%")
+	escapeLike := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	identifiers := store.QueryIdentifiers(q.Text)
+	phrases := store.QuotedPhrases(q.Text)
+	matchAll := len(identifiers) > 0 || len(phrases) > 0
+	var patterns []string
+	if matchAll {
+		patterns = make([]string, 0, len(identifiers)+len(phrases))
+		for _, id := range identifiers {
+			patterns = append(patterns, "%"+escapeLike.Replace(id)+"%")
+		}
+		for _, phrase := range phrases {
+			patterns = append(patterns, "%"+escapeLike.Replace(phrase)+"%")
+		}
+	} else {
+		patterns = make([]string, 0, len(terms))
+		for _, term := range terms {
+			patterns = append(patterns, "%"+escapeLike.Replace(term)+"%")
+		}
 	}
-	rows, err := g.pool.Query(ctx, `
+	quantifier := "ANY"
+	if matchAll {
+		quantifier = "ALL"
+	}
+	rows, err := g.pool.Query(ctx, fmt.Sprintf(`
 		SELECT id, namespace, labels, properties, model_id, fingerprint, valid_from, valid_until, tx_time, confidence, version
 		FROM (SELECT DISTINCT ON (id) * FROM nodes
 			WHERE namespace = $1 AND tx_time <= $2
@@ -153,10 +171,10 @@ func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.
 				AND lower(CASE
 					WHEN jsonb_typeof(properties->'text') = 'string' THEN properties->>'text'
 					WHEN jsonb_typeof(properties->'content') = 'string' THEN properties->>'content'
-					ELSE '' END) LIKE ANY($4))
+					ELSE '' END) LIKE %s($4))
 			ORDER BY id, version DESC) latest
 		WHERE valid_from <= $3 AND (valid_until IS NULL OR valid_until > $3)
-	`, q.Namespace, q.KnownAt, q.ValidAt, patterns)
+	`, quantifier), q.Namespace, q.KnownAt, q.ValidAt, patterns)
 	if err != nil {
 		return nil, err
 	}
