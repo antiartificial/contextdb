@@ -11,8 +11,11 @@ contextdb exposes a REST API on port **7701**.
 | Method | Path | Description |
 |:-------|:-----|:------------|
 | `POST` | `/v1/namespaces/{ns}/write` | Write a node |
-| `POST` | `/v1/namespaces/{ns}/retrieve` | Retrieve nodes |
+| `POST` | `/v1/namespaces/{ns}/retrieve` | Retrieve nodes (supports optional `max_tokens` budget envelope) |
+| `POST` | `/v1/namespaces/{ns}/query` | Execute a Pipe or CQL query string |
 | `POST` | `/v1/namespaces/{ns}/rank/explain` | Explain ranking difference between two nodes |
+| `GET` | `/v1/namespaces/{ns}/belief-diff` | Compute belief conflicts across active claims |
+| `POST` | `/v1/namespaces/{ns}/gdpr/erase` | Scrub and retract matching nodes and vectors (admin) |
 | `POST` | `/v1/namespaces/{ns}/ingest` | Ingest text (LLM extraction) |
 | `GET` | `/v1/namespaces/{ns}/nodes/{id}` | Get a single node |
 | `POST` | `/v1/namespaces/{ns}/sources/label` | Label a source |
@@ -43,7 +46,14 @@ contextdb exposes a REST API on port **7701**.
 | `GET` | `/v1/namespaces/{ns}/acquisition/receipts` | List acquisition connector execution receipts |
 | `GET` | `/v1/namespaces/{ns}/acquisition/retry-candidates` | List unresolved failed acquisition connector attempts |
 | `GET` | `/v1/namespaces/{ns}/acquisition/retry-recommendations` | List retry pacing recommendations for failed acquisition connector attempts |
+| `GET` | `/v1/namespaces/{ns}/acquisition/review/candidates` | List staged acquisition review candidates (admin) |
+| `POST` | `/v1/namespaces/{ns}/acquisition/review/candidates/{id}/{action}` | Approve or reject a staged acquisition candidate (admin) |
+| `POST` | `/v1/namespaces/{ns}/review/worker/cycle` | Run one review worker cycle (admin) |
+| `GET` | `/v1/namespaces/{ns}/review/worker/runs` | List persisted review worker runs (admin) |
+| `GET` | `/v1/namespaces/{ns}/recovery/pending` | List pending cross-store write intents (admin) |
+| `POST` | `/v1/namespaces/{ns}/recovery/reconcile` | Reconcile pending write intents (admin) |
 | `GET` | `/v1/stats` | Runtime statistics |
+| `GET` | `/v1/backends` | Configured storage backend details |
 | `GET` | `/v1/ping` | Health check |
 | `GET` | `/v1/version` | Release, API, feature, and migration summary |
 | `GET` | `/v1/features` | Supported feature list |
@@ -210,6 +220,7 @@ Raw component fields (`similarity_score`, `confidence_score`, `recency_score`, `
 | `known_at` | string | No | ISO 8601 transaction-time cutoff; defaults to now |
 | `include_source_ids` | string[] | No | Keep results supported by a listed source |
 | `exclude_source_ids` | string[] | No | Remove listed sources from the result evidence and ranking |
+| `max_tokens` | int | No | Optional token budget; returns `token_budget`, `tokens_used`, `counting_method`, `omitted_count`, and `truncated` |
 
 Exact mixed letter-and-number identifiers and quoted phrases are matched literally. Lexical candidates use the same valid time, knowledge time, label, source, and retraction filters as other retrieval paths. The current lexical backends scan visible node versions, so large namespaces need an indexed candidate path before relying on text-only queries at scale.
 
@@ -233,11 +244,11 @@ curl http://localhost:7701/v1/version
 
 ```json
 {
-  "version": "0.123.0",
+  "version": "1.0.0",
   "api_version": "v1",
-  "docs_version": "0.123.0",
-  "compatibility": "non-breaking pre-1.0 minor release",
-  "latest_migration": 4,
+  "docs_version": "1.0.0",
+  "compatibility": "v1.0.0 stable semantic versioning",
+  "latest_migration": 6,
   "features": [
     {
       "name": "feature-introspection",

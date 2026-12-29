@@ -74,8 +74,6 @@ graph LR
         MEM[Memory]
         BAD[BadgerDB + HNSW]
         PG[Postgres + pgvector]
-        QD[Qdrant]
-        RD[Redis]
     end
 
     GO --> GRPC
@@ -87,9 +85,9 @@ graph LR
     GQL --> RET
     EMB --> ING
     EMB --> RET
-    ING --> MEM & BAD & PG & QD & RD
-    RET --> MEM & BAD & PG & QD & RD
-    BG --> MEM & BAD & PG & QD & RD
+    ING --> MEM & BAD & PG
+    RET --> MEM & BAD & PG
+    BG --> MEM & BAD & PG
 
     style GRPC fill:#4a9eff,stroke:#333,color:#fff
     style REST fill:#4a9eff,stroke:#333,color:#fff
@@ -97,8 +95,6 @@ graph LR
     style MEM fill:#2ecc71,stroke:#333,color:#fff
     style BAD fill:#27ae60,stroke:#333,color:#fff
     style PG fill:#16a085,stroke:#333,color:#fff
-    style QD fill:#8e44ad,stroke:#333,color:#fff
-    style RD fill:#c0392b,stroke:#333,color:#fff
 ```
 
 ## Five lines to a working database
@@ -323,8 +319,6 @@ contextdb/
 │   │   ├── memory/          # in-process backend
 │   │   ├── badger/          # BadgerDB + HNSW backend
 │   │   ├── postgres/        # Postgres + pgvector backend
-│   │   ├── qdrant/          # Qdrant vector backend (scaled mode)
-│   │   ├── redis/           # Redis KV + EventLog backend (scaled mode)
 │   │   └── remote/          # gRPC remote store client
 │   ├── embedding/           # auto-embedding (OpenAI, local, cached)
 │   ├── extract/             # LLM entity/relation extraction

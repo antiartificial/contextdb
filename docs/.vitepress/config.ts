@@ -33,7 +33,7 @@ export default withMermaid(
               { text: 'Playground', link: '/playground' },
               { text: 'Examples', link: '/examples' },
               { text: 'Releases', link: '/releases/' },
-              { text: 'v0.123.0 Recap', link: '/releases/v0.123.0' },
+              { text: 'v1.0.0 Release Notes', link: '/releases/v1.0.0' },
               { text: 'Review worker', link: '/concepts/review-worker' },
               { text: 'Access control', link: '/security/access-control' },
             ]
@@ -92,9 +92,7 @@ export default withMermaid(
               { text: 'Ranking Baseline Retention', link: '/deployment/ranking-baseline-retention-cookbook' },
               { text: 'KV Derivation Recipes', link: '/deployment/kv-derivation-recipes' },
               { text: 'Retry Fatigue Cookbook', link: '/deployment/retry-fatigue-cookbook' },
-              { text: 'Mini/Norn', link: '/deployment/norn' },
               { text: 'Kubernetes', link: '/deployment/kubernetes' },
-              { text: 'Scaled Design (Unavailable)', link: '/deployment/scaled' },
             ]
           },
           {
@@ -104,10 +102,6 @@ export default withMermaid(
           {
             text: 'Release Health',
             link: '/release-health',
-          },
-          {
-            text: 'v1 Readiness Gates',
-            link: '/plans/v1-readiness',
           },
           {
             text: 'Feature Matrix',

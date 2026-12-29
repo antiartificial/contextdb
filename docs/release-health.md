@@ -22,9 +22,7 @@ Run these checks before tagging a release:
 | Postgres integration | Docker-backed `pgvector/pgvector:pg16` with `go test -tags integration ./pkg/client` | Required in CI |
 | Release health artifact | `.github/workflows/ci.yml` `release-health` job | Required before publishing release recap rows |
 
-The CI workflow now writes `release-health/release-health.json` and `release-health/release-health-row.md` from the actual `test`, `build`, `durability`, `postgres integration`, and `docker` job results. Use the generated Markdown row as the source for release recap updates so the table follows verified CI evidence rather than hand-maintained status text.
-
-The v0.109–v0.122 recaps are [unverified historical proposals](releases/index#unverified-historical-proposals), not passed releases. Implementation evidence is tracked in the [work unit plan](plans/reliability-review-work-unit).
+The CI workflow now writes `release-health/release-health.json` and `release-health/release-health-row.md` from the actual `test`, `sdks`, `helm`, `build`, `durability`, `postgres integration`, and `docker` job results. Use the generated Markdown row as the source for release recap updates so the table follows verified CI evidence rather than hand-maintained status text.
 
 ## v1.0.0 local release rehearsal
 
@@ -42,7 +40,7 @@ Local pre-tag verification on `feat/v1.0.0` (separate from CI-generated release 
 
 ## v0.123.0 local verification
 
-The [reliability and review work unit](plans/reliability-review-work-unit) ships as v0.123.0 after v0.108.0. The local verification below is separate from CI-generated release summary rows and historical release claims.
+The v0.123.0 reliability and review work unit preceded `v1.0.0`. The local verification below is separate from CI-generated release summary rows.
 
 | Gate | Result | Evidence |
 |:--|:--|:--|

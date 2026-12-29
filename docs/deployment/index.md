@@ -4,14 +4,12 @@ title: Deployment
 
 # Deployment
 
-Run contextdb embedded, in Docker, on Kubernetes, or on the internal Mini/Norn deployment. Scaled mode is a future design and is unavailable in the current build.
+Run contextdb embedded (BadgerDB) for single-node local or sidecar workloads, or in Standard mode (PostgreSQL 16+ with `pgvector` and `pg_trgm`) for multi-replica production deployments.
 
 | Deployment | Best for |
 |:-----------|:---------|
 | [Embedded](embedded) | Local development, sidecars, CLIs, tests |
-| [Docker](docker) | Single-node server with simple persistence |
-| [Operations](operations) | Live health checks and operational commands |
-| [Backup Runbook](backup-runbook) | Scheduled snapshot export, restore preview, backup marker, doctor verification, and published catalog repair closure |
-| [Mini/Norn](norn) | Internal live instance on Aaron's Mac mini |
-| [Kubernetes](kubernetes) | Container orchestration and ingress |
-| [Scaled design](scaled) | Future Qdrant + Redis + Postgres topology; unavailable in the current build |
+| [Docker](docker) | Non-root container deployment with Compose or standalone |
+| [Operations](operations) | Live health checks, `/healthz` / `/readyz`, and operational CLI commands |
+| [Backup Runbook](backup-runbook) | Scheduled snapshot export, restore preview, backup marker, doctor verification, and catalog repair closure |
+| [Kubernetes](kubernetes) | Helm chart deployment with Secrets, probes, and multi-replica Postgres mode |

@@ -30,7 +30,7 @@ features:
 ---
 
 ::: tip Current release
-contextdb is currently `v0.123.0`: usable for serious demos and early integrations, but intentionally pre-1.0 while the public API, deployment modes, and SDK contracts continue to settle.
+contextdb `v1.0.0` provides a stable API contract across Go, REST `/v1`, GraphQL, JSON-over-gRPC, Python, and TypeScript ESM with embedded BadgerDB and PostgreSQL + pgvector backends.
 :::
 
 <div class="stat-row">
@@ -63,7 +63,7 @@ Zero external dependencies. No Docker. No config files. One `go get` and you're 
 db := client.MustOpen(client.Options{})
 defer db.Close()
 
-ns := db.Namespace("my-app", namespace.ModeGeneral)
+ns := db.Namespace("my-app", advanced.ModeGeneral)
 ns.Write(ctx, client.WriteRequest{
     Content:  "Go 1.22 added routing patterns to net/http",
     SourceID: "docs-crawler",
@@ -133,8 +133,6 @@ graph LR
         MEM[Memory]
         BAD[BadgerDB + HNSW]
         PG[Postgres + pgvector]
-        QD[Qdrant]
-        RD[Redis]
     end
 
     GO --> GRPC
@@ -146,9 +144,9 @@ graph LR
     GQL --> RET
     EMB --> ING
     EMB --> RET
-    ING --> MEM & BAD & PG & QD & RD
-    RET --> MEM & BAD & PG & QD & RD
-    BG --> MEM & BAD & PG & QD & RD
+    ING --> MEM & BAD & PG
+    RET --> MEM & BAD & PG
+    BG --> MEM & BAD & PG
 
     style GRPC fill:#4a9eff,stroke:#333,color:#fff
     style REST fill:#4a9eff,stroke:#333,color:#fff
@@ -156,8 +154,6 @@ graph LR
     style MEM fill:#2ecc71,stroke:#333,color:#fff
     style BAD fill:#27ae60,stroke:#333,color:#fff
     style PG fill:#16a085,stroke:#333,color:#fff
-    style QD fill:#8e44ad,stroke:#333,color:#fff
-    style RD fill:#c0392b,stroke:#333,color:#fff
 ```
 
 ## The scoring function
@@ -178,9 +174,8 @@ All weights are normalised at query time. You supply `alpha` (decay rate) and th
 | Mode | Backend | Use case |
 |:-----|:--------|:---------|
 | **Embedded** | In-memory or BadgerDB | Development, testing, sidecars, CLIs |
-| **Standard** | Postgres + pgvector | Production single-node, teams |
+| **Standard** | Postgres + pgvector | Production single-node and multi-replica deployments |
 | **Remote** | gRPC to contextdb server | Microservices, multi-language clients |
-| **Scaled** | Qdrant + Redis + Postgres | High-throughput production |
 
 ## Namespace modes
 
@@ -210,12 +205,10 @@ All weights are normalised at query time. You supply `alpha` (decay rate) and th
 | [RBAC](concepts/rbac) | Token-based read/write/admin permissions per tenant |
 | [Snapshot/restore](api/go-sdk#export--import) | NDJSON namespace export and import |
 | [Backup runbook](deployment/backup-runbook) | Scheduled export, artifact manifest verification, restore rehearsal, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, and metadata publish, backup marker, doctor, and Norn check flow |
-| [Python SDK](api/python-sdk) | REST client for Python applications |
-| [TypeScript SDK](api/typescript-sdk) | REST client for TypeScript/Node.js applications |
-| [Scaled deployment](deployment/scaled) | Qdrant + Redis + Postgres for high throughput |
-| [Benchmarks](benchmarks) | MTEB, adversarial, LongMemEval, fitness suite |
-| [Admin UI](api/rest#admin-ui) | Ranking evaluation, metrics, source-trust timelines, and belief debugger on observe port |
-| [Mini/Norn deployment](deployment/norn) | Internal live deployment discovery, drift checks, dry-run publish plans, and health checks via Norn |
+| [Python SDK](api/python-sdk) | Sync and async REST client for Python applications |
+| [TypeScript SDK](api/typescript-sdk) | ESM REST client for TypeScript/Node.js applications |
+| [Benchmarks](benchmarks) | MTEB, adversarial, LongMemEval, sourced evals, fitness suite |
+| [Admin UI](api/rest#admin-ui) | Metrics, operations workflows, ranking evaluation, and belief debugger on observe port |
 
 ## Epistemics layer
 
