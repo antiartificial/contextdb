@@ -66,17 +66,17 @@ func main() {
 	}
 	defer db.Close()
 
+	if os.Getenv("CONTEXTDB_FEDERATION_ENABLED") == "true" {
+		logger.Error("federation is experimental and disabled in v1.0; unset CONTEXTDB_FEDERATION_ENABLED")
+		os.Exit(2)
+	}
+
 	cfg := server.Config{
 		GRPCAddr:    getenv("CONTEXTDB_GRPC_ADDR", ":7700"),
 		RESTAddr:    getenv("CONTEXTDB_REST_ADDR", ":7701"),
 		ObserveAddr: getenv("CONTEXTDB_OBS_ADDR", ":7702"),
 		AuthTokens:  os.Getenv("CONTEXTDB_AUTH_TOKENS"),
-		Federation: federation.Config{
-			Enabled:    os.Getenv("CONTEXTDB_FEDERATION_ENABLED") == "true",
-			BindAddr:   getenv("CONTEXTDB_FEDERATION_BIND_ADDR", ":7710"),
-			SeedPeers:  splitComma(os.Getenv("CONTEXTDB_FEDERATION_SEED_PEERS")),
-			Namespaces: splitComma(os.Getenv("CONTEXTDB_FEDERATION_NAMESPACES")),
-		},
+		Federation:  federation.Config{Enabled: false},
 	}
 
 	srv := server.New(db, db.Registry(), cfg, logger)

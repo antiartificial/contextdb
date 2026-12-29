@@ -236,35 +236,6 @@ func (h *NamespaceHandle) applyFeedback(ctx context.Context, nodeID uuid.UUID, u
 	return result, nil
 }
 
-func (h *NamespaceHandle) appendFeedbackEvent(ctx context.Context, node *core.Node, result FeedbackResult, update feedbackUpdate, txTime time.Time) error {
-	feedback := FeedbackEvent{
-		Namespace:         h.cfg.ID,
-		NodeID:            result.NodeID,
-		NodeVersion:       node.Version,
-		Action:            result.Action,
-		Confidence:        result.Confidence,
-		Utility:           result.Utility,
-		SourceID:          result.SourceID,
-		SourceCredibility: result.SourceCredibility,
-		Reason:            result.Reason,
-		Quality:           update.quality,
-		TxTime:            txTime,
-	}
-	payload, err := json.Marshal(feedback)
-	if err != nil {
-		return fmt.Errorf("%s: marshal feedback event: %w", update.action, err)
-	}
-	if err := h.db.log.Append(ctx, store.Event{
-		Namespace: h.cfg.ID,
-		Type:      store.EventFeedback,
-		Payload:   payload,
-		TxTime:    txTime,
-	}); err != nil {
-		return fmt.Errorf("%s: append feedback event: %w", update.action, err)
-	}
-	return nil
-}
-
 func clampFeedback(v float64) float64 {
 	if v < 0 {
 		return 0

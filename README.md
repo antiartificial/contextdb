@@ -276,25 +276,9 @@ All weights normalised at query time. Different namespace modes ship tuned defau
 | **Remote** | gRPC to contextdb server | Microservices, multi-language clients |
 | **Scaled** | Reserved; unavailable | Future high-throughput profile |
 
-## Live deployment
+## Deployment
 
-The internal live instance is hosted on Aaron's Mac mini and managed by Norn. The Norn manifest is the source of truth for the current route:
-
-```bash
-export NORN_MANIFEST_URL="https://aarons-mac-mini.tail113139.ts.net/api/services/manifest"
-curl -fsS "$NORN_MANIFEST_URL" | jq '.services[] | select(.app == "contextdb")'
-```
-
-Generate or validate the expected manifest entry from the CLI:
-
-```bash
-contextdb norn manifest --endpoint "$CONTEXTDB_URL"
-contextdb norn validate --file contextdb.norn.json
-contextdb norn drift --manifest-url "$NORN_MANIFEST_URL" --endpoint "$CONTEXTDB_URL"
-contextdb norn publish --endpoint "$CONTEXTDB_URL" --publish-url "$NORN_PUBLISH_URL" --report
-```
-
-Once the service route is advertised, set `CONTEXTDB_URL` to the HTTP endpoint and use the normal REST and GraphQL APIs:
+Run locally with embedded Badger storage, or deploy single-node Postgres standard mode using Docker Compose or the Helm chart in `deploy/helm/contextdb/`. Set `CONTEXTDB_URL` to your REST endpoint to use the normal REST and GraphQL APIs:
 
 ```bash
 curl "$CONTEXTDB_URL/v1/ping"
