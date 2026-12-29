@@ -19,6 +19,8 @@ class WriteRequest:
     confidence: float = 0.0
     valid_from: str | None = None
     mem_type: str = ""
+    dedup: bool = False
+    skip_dedup: bool = False
 
 
 @dataclass
@@ -49,6 +51,7 @@ class RetrieveRequest:
     known_at: str | None = None
     include_source_ids: list[str] = field(default_factory=list)
     exclude_source_ids: list[str] = field(default_factory=list)
+    max_tokens: int | None = None
 
 
 @dataclass
@@ -60,6 +63,16 @@ class ScoreParams:
     recency_weight: float = 0.0
     utility_weight: float = 0.0
     decay_alpha: float = 0.0
+
+
+@dataclass
+class ScoreBreakdown:
+    """Weighted score component contributions."""
+
+    similarity: float = 0.0
+    confidence: float = 0.0
+    recency: float = 0.0
+    utility: float = 0.0
 
 
 @dataclass
@@ -75,7 +88,33 @@ class Result:
     confidence_score: float = 0.0
     recency_score: float = 0.0
     utility_score: float = 0.0
+    score_breakdown: ScoreBreakdown = field(default_factory=ScoreBreakdown)
     retrieval_source: str = ""
+
+
+@dataclass
+class BudgetedRetrieveResult:
+    """Token-budgeted retrieval envelope."""
+
+    results: list[Result] = field(default_factory=list)
+    token_budget: int = 0
+    tokens_used: int = 0
+    counting_method: str = ""
+    omitted_count: int = 0
+    truncated: bool = False
+
+
+@dataclass
+class FeedbackResult:
+    """Result of a feedback action (validate, refute, useful, stale)."""
+
+    node_id: str = ""
+    action: str = ""
+    confidence: float = 0.0
+    utility: float = 0.0
+    source_id: str = ""
+    source_credibility: float = 0.0
+    reason: str = ""
 
 
 @dataclass

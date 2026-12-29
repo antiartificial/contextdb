@@ -38,6 +38,8 @@ func kvRefreshReceiptDoctorCommand(report kvRefreshReport) string {
 func runDoctor(args []string) {
 	fs := flag.NewFlagSet("contextdb doctor", flag.ExitOnError)
 	baseURL := fs.String("url", getenv("CONTEXTDB_REST_URL", "http://127.0.0.1:7701"), "contextdb REST base URL")
+	observeURL := fs.String("observe-url", os.Getenv("CONTEXTDB_OBSERVE_URL"), "optional contextdb observe base URL to check /readyz")
+	token := fs.String("token", os.Getenv("CONTEXTDB_TOKEN"), "optional bearer token for authenticated servers")
 	sampleWrite := fs.Bool("sample-write", false, "write and retrieve a sample probe node")
 	sampleNamespace := fs.String("sample-namespace", "_doctor", "namespace to use with --sample-write")
 	backupMarker := fs.String("backup-marker", "", "path to a backup marker file to check for recency")
@@ -63,6 +65,8 @@ func runDoctor(args []string) {
 
 	report, err := doctor.Run(context.Background(), doctor.Options{
 		BaseURL:         *baseURL,
+		ObserveURL:      *observeURL,
+		Token:           *token,
 		SampleWrite:     *sampleWrite,
 		SampleNamespace: *sampleNamespace,
 		BackupMarker:    *backupMarker,

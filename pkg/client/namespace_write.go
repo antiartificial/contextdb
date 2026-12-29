@@ -50,9 +50,16 @@ type WriteRequest struct {
 	// Defaults to time.Now() if zero.
 	ValidFrom time.Time
 
+	// ValidUntil is an optional expiration timestamp for time-bounded facts.
+	ValidUntil *time.Time
+
 	// MemType sets the memory type for decay rate selection.
 	// Only meaningful for agent-memory namespaces.
 	MemType core.MemoryType
+
+	// EpistemicType optionally records the claim epistemic classification
+	// (e.g. "fact", "inference", "opinion", "observation").
+	EpistemicType string
 
 	// DependsOn lists node IDs that must be written before this request.
 	// Used by WriteBatchOrdered to determine write order. Each UUID should
@@ -178,22 +185,30 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		validFrom = time.Now()
 	}
 
-	// Set confidence
+	// Set confidence. Default writes inherit the source's effective credibility
+	// directly rather than squaring it with decision.ConfidenceMultiplier.
+	explicitConfidence := req.Confidence > 0
 	confidence := req.Confidence
-	if confidence == 0 {
+	if !explicitConfidence {
 		confidence = src.EffectiveCredibility()
 	}
 
 	// Build candidate node
-	props := req.Properties
-	if props == nil {
-		props = make(map[string]any)
+	props := make(map[string]any, len(req.Properties)+4)
+	for k, v := range req.Properties {
+		props[k] = v
 	}
 	if req.Content != "" {
 		props["text"] = req.Content
 	}
 	if req.SourceID != "" {
 		props["source_id"] = req.SourceID
+	}
+	if req.MemType != "" {
+		props["mem_type"] = string(req.MemType)
+	}
+	if req.EpistemicType != "" {
+		props["epistemic_type"] = req.EpistemicType
 	}
 
 	nodeID := req.NodeID
@@ -214,20 +229,38 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		Fingerprint: fingerprint,
 		Confidence:  confidence,
 		ValidFrom:   validFrom,
+		ValidUntil:  req.ValidUntil,
 		TxTime:      time.Now(),
 	}
 
-	// Quick ANN scan for near-duplicate detection
+	// Quick ANN scan for near-duplicate detection, hydrated against live graph
+	// state so retracted or expired nodes never trigger false duplicate blocks.
 	var nearest []core.ScoredNode
-	if len(req.Vector) > 0 {
-		nearest, err = h.db.vecs.Search(ctx, store.VectorQuery{
+	if len(req.Vector) > 0 && !req.SkipDedup {
+		now := time.Now()
+		rawNearest, err := h.db.vecs.Search(ctx, store.VectorQuery{
 			Namespace: h.cfg.ID,
 			Vector:    req.Vector,
 			TopK:      5,
-			AsOf:      time.Now(),
+			AsOf:      now,
 		})
 		if err != nil {
 			return WriteResult{}, fmt.Errorf("write: near-duplicate scan: %w", err)
+		}
+		for _, item := range rawNearest {
+			if item.Node.ID == uuid.Nil {
+				nearest = append(nearest, item)
+				continue
+			}
+			current, err := h.db.graph.GetNode(ctx, h.cfg.ID, item.Node.ID)
+			if err != nil {
+				return WriteResult{}, fmt.Errorf("write: hydrate near-duplicate candidate: %w", err)
+			}
+			if current == nil || !current.IsValidAt(now) {
+				continue
+			}
+			item.Node = *current
+			nearest = append(nearest, item)
 		}
 	}
 
@@ -256,8 +289,13 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		return WriteResult{Admitted: false, Reason: decision.Reason}, nil
 	}
 
-	// Apply confidence multiplier
-	candidate.Confidence = confidence * decision.ConfidenceMultiplier
+	// Apply confidence multiplier only to caller-supplied confidence; default
+	// writes already start at src.EffectiveCredibility().
+	if explicitConfidence {
+		candidate.Confidence = confidence * decision.ConfidenceMultiplier
+	} else {
+		candidate.Confidence = confidence
+	}
 
 	// Persist a durable intent before changing either store. The fixed vector
 	// entry ID makes replay idempotent for indexes that replace by entry ID.
@@ -477,6 +515,22 @@ func (h *NamespaceHandle) RetractSourceAssertion(ctx context.Context, nodeID uui
 		node.TxTime = effectiveAt
 		if lastAssertion {
 			node.ValidUntil = &effectiveAt
+			atomic, ok := h.db.graph.(store.AtomicNodeEdgeStore)
+			if !ok {
+				return fmt.Errorf("retract source assertion: backend does not support atomic audit updates")
+			}
+			updated, err := atomic.UpsertNodeAndEdgeIfVersion(ctx, *node, node.Version, core.Edge{
+				ID: uuid.New(), Namespace: h.cfg.ID, Src: nodeID, Dst: nodeID,
+				Type: core.EdgeRetracted, Weight: 1,
+				Properties: map[string]any{"reason": reason}, ValidFrom: effectiveAt, TxTime: effectiveAt,
+			})
+			if err != nil {
+				return err
+			}
+			if !updated {
+				continue
+			}
+			return nil
 		}
 		updated, err := conditional.UpsertNodeIfVersion(ctx, *node, node.Version)
 		if err != nil {
@@ -484,9 +538,6 @@ func (h *NamespaceHandle) RetractSourceAssertion(ctx context.Context, nodeID uui
 		}
 		if !updated {
 			continue
-		}
-		if lastAssertion {
-			return h.db.graph.UpsertEdge(ctx, core.Edge{ID: uuid.New(), Namespace: h.cfg.ID, Src: nodeID, Dst: nodeID, Type: core.EdgeRetracted, Weight: 1, Properties: map[string]any{"reason": reason}, ValidFrom: effectiveAt, TxTime: effectiveAt})
 		}
 		return nil
 	}

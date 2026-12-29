@@ -3,13 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
-
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 // Permission represents a single access permission level.
@@ -115,70 +109,4 @@ func ParseToken(raw string) (Token, error) {
 		Permissions: perms,
 		Raw:         raw,
 	}, nil
-}
-
-// AuthMiddleware returns HTTP middleware that extracts and validates a
-// token from the Authorization header. The header must use the format:
-//
-//	Authorization: Bearer tenant:permissions:secret
-//
-// If no Authorization header is present, the request proceeds without a
-// token (anonymous). If the header is present but the token is invalid,
-// the request is rejected with 401 Unauthorized.
-func AuthMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		if auth == "" {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		if !strings.HasPrefix(auth, "Bearer ") {
-			http.Error(w, `{"error":"invalid authorization scheme, expected Bearer"}`, http.StatusUnauthorized)
-			return
-		}
-
-		raw := strings.TrimPrefix(auth, "Bearer ")
-		tok, err := ParseToken(raw)
-		if err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":"invalid token: %s"}`, err.Error()), http.StatusUnauthorized)
-			return
-		}
-
-		ctx := withToken(r.Context(), tok)
-		// Also propagate tenant for backward compatibility with TenantMiddleware
-		ctx = withTenant(ctx, tok.Tenant)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
-
-// AuthInterceptor returns a gRPC unary server interceptor that extracts
-// and validates a token from the "authorization" metadata header.
-func AuthInterceptor() grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
-		md, ok := metadata.FromIncomingContext(ctx)
-		if !ok {
-			return handler(ctx, req)
-		}
-
-		values := md.Get("authorization")
-		if len(values) == 0 {
-			return handler(ctx, req)
-		}
-
-		auth := values[0]
-		if !strings.HasPrefix(auth, "Bearer ") {
-			return nil, status.Error(codes.Unauthenticated, "invalid authorization scheme, expected Bearer")
-		}
-
-		raw := strings.TrimPrefix(auth, "Bearer ")
-		tok, err := ParseToken(raw)
-		if err != nil {
-			return nil, status.Errorf(codes.Unauthenticated, "invalid token: %s", err.Error())
-		}
-
-		ctx = withToken(ctx, tok)
-		ctx = withTenant(ctx, tok.Tenant)
-		return handler(ctx, req)
-	}
 }

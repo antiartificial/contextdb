@@ -51,8 +51,17 @@ type Options struct {
 	DSN string
 
 	// Addr is the contextdb server address for ModeRemote.
-	// Example: "http://localhost:7700"
+	// Example: "localhost:7700"
 	Addr string
+
+	// AuthToken is an optional bearer token for ModeRemote gRPC authentication.
+	AuthToken string
+
+	// UseTLS enables TLS for ModeRemote gRPC connections.
+	UseTLS bool
+
+	// CACertFile specifies an optional PEM CA bundle for ModeRemote TLS verification.
+	CACertFile string
 
 	// ObserveAddr is the address to bind the metrics/pprof server.
 	// Empty string disables the observability server.
@@ -145,6 +154,7 @@ type DB struct {
 	namespaces map[string]*NamespaceHandle
 	closed     bool
 	closers    []closer // resources to close on shutdown
+	pingFn     func(context.Context) error
 }
 
 // Open opens a contextdb connection with the given options.
@@ -238,7 +248,11 @@ func (db *DB) connectRemote() error {
 	ctx, cancel := context.WithTimeout(context.Background(), db.opts.ConnectTimeout)
 	defer cancel()
 
-	rc, err := remotestore.NewClient(ctx, db.opts.Addr)
+	rc, err := remotestore.NewClientWithOptions(ctx, db.opts.Addr, remotestore.Options{
+		AuthToken:  db.opts.AuthToken,
+		UseTLS:     db.opts.UseTLS,
+		CACertFile: db.opts.CACertFile,
+	})
 	if err != nil {
 		return fmt.Errorf("remote connect: %w", err)
 	}
@@ -272,6 +286,7 @@ func (db *DB) connectPostgres() error {
 	db.vecs = pgstore.NewVectorIndex(inner)
 	db.kv = pgstore.NewKVStore(inner)
 	db.log = pgstore.NewEventLog(inner)
+	db.pingFn = inner.Ping
 	db.logger.Info("contextdb connected", "mode", "standard", "storage", "postgres")
 	return nil
 }
@@ -290,9 +305,14 @@ func (db *DB) Stores() (store.GraphStore, store.VectorIndex, store.KVStore, stor
 // Ping verifies the connection is still alive. Analogous to sql.DB.Ping.
 func (db *DB) Ping(ctx context.Context) error {
 	db.mu.RLock()
-	defer db.mu.RUnlock()
-	if db.closed {
+	closed := db.closed
+	pingFn := db.pingFn
+	db.mu.RUnlock()
+	if closed {
 		return fmt.Errorf("contextdb: connection closed")
+	}
+	if pingFn != nil {
+		return pingFn(ctx)
 	}
 	return nil
 }

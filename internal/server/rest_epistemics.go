@@ -1,0 +1,98 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/antiartificial/contextdb/internal/compact"
+	"github.com/antiartificial/contextdb/internal/dsl"
+	"github.com/antiartificial/contextdb/internal/retrieval"
+)
+
+func (s *RESTServer) handleDSLQuery(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	var req struct {
+		Query string `json:"query"`
+		Mode  string `json:"mode,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(req.Query) == "" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("query is required"))
+		return
+	}
+	parsed, err := dsl.Parse(req.Query)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	retReq := dsl.ToRetrieveRequest(parsed)
+	h := s.db.Namespace(ns, resolveMode(req.Mode))
+	results, err := h.Retrieve(r.Context(), retReq)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	filtered := dsl.FilterClientResults(results, parsed)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"namespace": ns,
+		"query":     req.Query,
+		"count":     len(filtered),
+		"results":   filtered,
+	})
+}
+
+func (s *RESTServer) handleBeliefDiff(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	graph, _, _, _ := s.db.Stores()
+	diff, err := retrieval.ComputeBeliefDiff(r.Context(), graph, ns, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, diff)
+}
+
+func (s *RESTServer) handleGDPRErase(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	var req struct {
+		SourceID    string `json:"source_id"`
+		Reason      string `json:"reason"`
+		EffectiveAt string `json:"effective_at,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(req.SourceID) == "" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("source_id is required"))
+		return
+	}
+	var effectiveAt time.Time
+	if strings.TrimSpace(req.EffectiveAt) != "" {
+		parsed, err := time.Parse(time.RFC3339, req.EffectiveAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid effective_at: %w", err))
+			return
+		}
+		effectiveAt = parsed
+	}
+	graph, vecs, kv, log := s.db.Stores()
+	proc := compact.NewGDPRProcessor(graph, vecs, kv, log)
+	report, err := proc.ProcessErasure(r.Context(), compact.ErasureRequest{
+		Namespace:   ns,
+		SourceID:    req.SourceID,
+		Reason:      req.Reason,
+		EffectiveAt: effectiveAt,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}

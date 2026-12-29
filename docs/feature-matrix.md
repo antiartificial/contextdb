@@ -142,13 +142,12 @@ This matrix is the implementation contract for the current codebase. "Introduced
 | Ranking result investigation | Implemented | v0.123.0 | `ranking`, `ui` | Evaluation IDs retain fixture context for direct debugger inspection |
 | Browser ranking baselines | Implemented | v0.123.0 | `ranking`, `ui` | Validated bounded local history with selection, deletion, and storage-error handling |
 | Current graph hydration | Implemented | v0.123.0 | `retrieval`, `correctness` | ANN candidates load current/as-of graph state before ranking |
+| Native pgvector SQL search | Implemented | v1.0.0 | `storage`, `scale` | Migration 006 adds `vector_entries.embedding` and pushes cosine similarity (`<=>`) and top-K into PostgreSQL |
+| Indexed recovery lookups | Implemented | v1.0.0 | `durability`, `scale` | `store.EventLookup` indexes write-intent and event existence checks on Postgres, Badger, and Memory |
+| Token-budgeted retrieval envelopes | Implemented | v1.0.0 | `retrieval`, `api` | `RetrieveBudgeted` and REST `max_tokens` pack results with `token_budget`, `tokens_used`, `omitted_count`, and `truncated` |
+| SSRF outbound defense | Implemented | v1.0.0 | `security` | Dial-time IP validation, redirect refusal, and parsed URL allowlists protect webhooks and acquisition connectors |
+| REST Query DSL, belief diff, and GDPR | Implemented | v1.0.0 | `api`, `epistemics`, `compliance` | `/v1/namespaces/{ns}/query`, `/belief-diff`, and `/gdpr/erase` exposed across REST, Python, and TypeScript SDKs |
+| OpenAPI 3.1 contract | Implemented | v1.0.0 | `api`, `sdk` | `api/openapi.yaml` documents the frozen `/v1` REST contract alongside `schema.graphql` and `service.proto` |
+| Operator Admin UI workflows | Implemented | v1.0.0 | `operations`, `ui` | Embedded Admin UI supports bearer-token auth, claim feedback controls, review queue decisions, acquisition approvals, recovery reconciliation, and time travel |
 
-## Next Candidates
-
-1. Index pending-intent and idempotency-key lookups for large namespaces.
-2. Add candidate decisions, worker summaries, and manual recovery tasks to the reviewer UI.
-3. Extend Postgres failure injection and scheduled soak coverage.
-4. Filter debugger graph context by relation/source trust and add source quarantine affordances.
-5. Evaluate provider adapters on reviewed task corpora before enabling automatic evidence acquisition.
-
-See the [v0.123.0 recap](releases/v0.123.0) for completed changes and the current release plan.
+Post-1.0 roadmap items are tracked in GitHub Milestones rather than in-repo planning documents. See the [v1.0.0 release notes](releases/v1.0.0).

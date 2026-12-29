@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	badgerdb "github.com/dgraph-io/badger/v4"
@@ -319,6 +320,9 @@ func (g *GraphStore) GetNodeByFingerprint(_ context.Context, ns, fingerprint str
 			}); err != nil {
 				return err
 			}
+			if n.Namespace != ns {
+				continue
+			}
 			if n.Fingerprint == fingerprint && n.IsValidAt(now) {
 				found = &n
 				return nil
@@ -329,19 +333,36 @@ func (g *GraphStore) GetNodeByFingerprint(_ context.Context, ns, fingerprint str
 	return found, err
 }
 
-func (g *GraphStore) TouchNode(ctx context.Context, ns string, id uuid.UUID, at time.Time) error {
-	n, err := g.GetNode(ctx, ns, id)
-	if err != nil {
-		return err
-	}
-	if n == nil {
-		return fmt.Errorf("node %s not found in namespace %s", id, ns)
-	}
+func (g *GraphStore) TouchNode(_ context.Context, ns string, id uuid.UUID, at time.Time) error {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	n.TxTime = at
-	return g.UpsertNode(ctx, *n)
+	return g.db.Update(func(txn *badgerdb.Txn) error {
+		item, err := txn.Get(nodeLatestKey(ns, id))
+		if err == badgerdb.ErrKeyNotFound {
+			return fmt.Errorf("node %s not found in namespace %s", id, ns)
+		}
+		if err != nil {
+			return err
+		}
+		var n core.Node
+		if err := item.Value(func(val []byte) error { return json.Unmarshal(val, &n) }); err != nil {
+			return err
+		}
+		if !at.After(n.TxTime) {
+			at = n.TxTime.Add(time.Microsecond)
+		}
+		n.TxTime = at
+		n.Version++
+		data, err := json.Marshal(n)
+		if err != nil {
+			return err
+		}
+		if err := txn.Set(nodeKey(ns, id, n.Version), data); err != nil {
+			return err
+		}
+		return txn.Set(nodeLatestKey(ns, id), data)
+	})
 }
 
 func (g *GraphStore) AsOf(_ context.Context, ns string, id uuid.UUID, t time.Time) (*core.Node, error) {
@@ -422,8 +443,8 @@ func (g *GraphStore) History(_ context.Context, ns string, id uuid.UUID) ([]core
 	return nodes, err
 }
 
-func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.ScoredNode, error) {
-	var ids []uuid.UUID
+func (g *GraphStore) SearchText(_ context.Context, q store.TextQuery) ([]core.ScoredNode, error) {
+	var nodes []core.Node
 	err := g.db.View(func(txn *badgerdb.Txn) error {
 		prefix := nodeLatestPrefix(q.Namespace)
 		opts := badgerdb.DefaultIteratorOptions
@@ -431,11 +452,24 @@ func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.
 		opts.PrefetchValues = false
 		it := txn.NewIterator(opts)
 		defer it.Close()
+		var ids []uuid.UUID
+		prefixStr := string(prefix)
 		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-			key := string(it.Item().Key())
-			id, err := uuid.Parse(key[len(key)-36:])
-			if err == nil {
+			rest := strings.TrimPrefix(string(it.Item().Key()), prefixStr)
+			if strings.Contains(rest, "/") {
+				continue
+			}
+			if id, err := uuid.Parse(rest); err == nil {
 				ids = append(ids, id)
+			}
+		}
+		for _, id := range ids {
+			node, err := nodeAtTxn(txn, q.Namespace, id, q.ValidAt, q.KnownAt)
+			if err != nil {
+				return err
+			}
+			if node != nil && node.Namespace == q.Namespace {
+				nodes = append(nodes, *node)
 			}
 		}
 		return nil
@@ -443,17 +477,29 @@ func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.
 	if err != nil {
 		return nil, err
 	}
-	var nodes []core.Node
-	for _, id := range ids {
-		n, err := g.At(ctx, q.Namespace, id, q.ValidAt, q.KnownAt)
-		if err != nil {
+	return store.RankTextCandidates(nodes, q), nil
+}
+
+func nodeAtTxn(txn *badgerdb.Txn, ns string, id uuid.UUID, validAt, knownAt time.Time) (*core.Node, error) {
+	prefix := nodePrefix(ns, id)
+	opts := badgerdb.DefaultIteratorOptions
+	opts.Reverse = true
+	opts.Prefix = prefix
+	it := txn.NewIterator(opts)
+	defer it.Close()
+	for it.Seek(append(append([]byte(nil), prefix...), 0xFF)); it.ValidForPrefix(prefix); it.Next() {
+		var n core.Node
+		if err := it.Item().Value(func(val []byte) error { return json.Unmarshal(val, &n) }); err != nil {
 			return nil, err
 		}
-		if n != nil {
-			nodes = append(nodes, *n)
+		if !n.TxTime.After(knownAt) {
+			if n.IsValidAt(validAt) {
+				return &n, nil
+			}
+			return nil, nil
 		}
 	}
-	return store.RankTextCandidates(nodes, q), nil
+	return nil, nil
 }
 
 func (g *GraphStore) UpsertEdge(_ context.Context, e core.Edge) error {
@@ -720,32 +766,64 @@ func (g *GraphStore) Walk(ctx context.Context, q store.WalkQuery) ([]core.Node, 
 	return result, nil
 }
 
-func (g *GraphStore) RetractNode(ctx context.Context, ns string, id uuid.UUID, reason string, at time.Time) error {
-	n, err := g.GetNode(ctx, ns, id)
-	if err != nil {
-		return err
+func (g *GraphStore) RetractNode(_ context.Context, ns string, id uuid.UUID, reason string, at time.Time) error {
+	if at.IsZero() {
+		at = time.Now()
 	}
-	if n == nil {
-		return fmt.Errorf("node %s not found in namespace %s", id, ns)
-	}
-
-	n.ValidUntil = &at
-	n.TxTime = at
-	if err := g.UpsertNode(ctx, *n); err != nil {
-		return err
-	}
-
-	// Create retraction edge.
-	return g.UpsertEdge(ctx, core.Edge{
-		ID:         uuid.New(),
-		Namespace:  ns,
-		Src:        id,
-		Dst:        id,
-		Type:       core.EdgeRetracted,
-		Weight:     1.0,
-		Properties: map[string]any{"reason": reason},
-		ValidFrom:  at,
-		TxTime:     at,
+	return g.db.Update(func(txn *badgerdb.Txn) error {
+		item, err := txn.Get(nodeLatestKey(ns, id))
+		if err == badgerdb.ErrKeyNotFound {
+			return fmt.Errorf("node %s not found in namespace %s", id, ns)
+		}
+		if err != nil {
+			return err
+		}
+		var n core.Node
+		if err := item.Value(func(val []byte) error { return json.Unmarshal(val, &n) }); err != nil {
+			return err
+		}
+		txAt := at
+		if !txAt.After(n.TxTime) {
+			txAt = n.TxTime.Add(time.Microsecond)
+		}
+		n.ValidUntil = &at
+		n.TxTime = txAt
+		n.Version++
+		nodeData, err := json.Marshal(n)
+		if err != nil {
+			return err
+		}
+		if err := txn.Set(nodeKey(ns, id, n.Version), nodeData); err != nil {
+			return err
+		}
+		if err := txn.Set(nodeLatestKey(ns, id), nodeData); err != nil {
+			return err
+		}
+		edge := core.Edge{
+			ID:         uuid.New(),
+			Namespace:  ns,
+			Src:        id,
+			Dst:        id,
+			Type:       core.EdgeRetracted,
+			Weight:     1.0,
+			Properties: map[string]any{"reason": reason},
+			ValidFrom:  at,
+			TxTime:     txAt,
+		}
+		edgeData, err := json.Marshal(edge)
+		if err != nil {
+			return err
+		}
+		if err := appendEdgeVersion(txn, edge); err != nil {
+			return err
+		}
+		if err := txn.Set(edgeKey(ns, edge.ID), edgeData); err != nil {
+			return err
+		}
+		if err := txn.Set(edgeSrcKey(ns, edge.Src, edge.ID), nil); err != nil {
+			return err
+		}
+		return txn.Set(edgeDstKey(ns, edge.Dst, edge.ID), nil)
 	})
 }
 
@@ -848,6 +926,9 @@ func (g *GraphStore) Diff(_ context.Context, ns string, t1, t2 time.Time) ([]sto
 			}); err != nil {
 				return err
 			}
+			if n.Namespace != ns {
+				continue
+			}
 			if n.TxTime.After(t1) && !n.TxTime.After(t2) {
 				change := store.DiffAdded
 				if n.Version > 1 {
@@ -882,13 +963,79 @@ func (g *GraphStore) ValidAt(_ context.Context, ns string, t time.Time, labels [
 			}); err != nil {
 				return err
 			}
-			if !n.IsValidAt(t) {
+			if n.Namespace != ns || !n.IsValidAt(t) {
 				continue
 			}
 			if len(labels) > 0 && !badgerHasAllLabels(n, labels) {
 				continue
 			}
 			result = append(result, n)
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (g *GraphStore) AllNodes(_ context.Context, ns string) ([]core.Node, error) {
+	nsPrefix := nodeLatestPrefix(ns)
+	var result []core.Node
+	err := g.db.View(func(txn *badgerdb.Txn) error {
+		opts := badgerdb.DefaultIteratorOptions
+		opts.Prefix = nsPrefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
+		for it.Seek(nsPrefix); it.ValidForPrefix(nsPrefix); it.Next() {
+			var n core.Node
+			if err := it.Item().Value(func(val []byte) error { return json.Unmarshal(val, &n) }); err != nil {
+				return err
+			}
+			if n.Namespace == ns {
+				result = append(result, n)
+			}
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (g *GraphStore) AllEdges(_ context.Context, ns string) ([]core.Edge, error) {
+	prefix := []byte(prefixEdge + ns + "/")
+	var result []core.Edge
+	err := g.db.View(func(txn *badgerdb.Txn) error {
+		opts := badgerdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+			var e core.Edge
+			if err := it.Item().Value(func(val []byte) error { return json.Unmarshal(val, &e) }); err != nil {
+				return err
+			}
+			if e.Namespace == ns {
+				result = append(result, e)
+			}
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (g *GraphStore) AllSources(_ context.Context, ns string) ([]core.Source, error) {
+	prefix := []byte(prefixSource + ns + "/")
+	var result []core.Source
+	err := g.db.View(func(txn *badgerdb.Txn) error {
+		opts := badgerdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+			var s core.Source
+			if err := it.Item().Value(func(val []byte) error { return json.Unmarshal(val, &s) }); err != nil {
+				return err
+			}
+			if s.Namespace == ns {
+				result = append(result, s)
+			}
 		}
 		return nil
 	})

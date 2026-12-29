@@ -1,10 +1,10 @@
 MODULE := github.com/antiartificial/contextdb
 BIN    := contextdb
-GOFLAGS := -mod=mod
+GOFLAGS := -mod=readonly
 
 .PHONY: all build test test-verbose cover bench longmemeval fitness bench-mteb bench-adversarial run lint tidy clean helm-lint help
 
-all: tidy build test ## Build, then run tests (default)
+all: build test ## Build, then run tests (default)
 
 build: ## Build the binary to ./bin/contextdb
 	@mkdir -p bin
@@ -62,7 +62,7 @@ cover-text: ## Show coverage summary in terminal
 	go tool cover -func=.coverage/coverage.out
 
 tidy: ## Tidy go.mod and go.sum
-	GONOSUMDB='*' GOPROXY=direct go mod tidy 2>/dev/null || go mod tidy
+	go mod tidy
 
 lint: ## Run go vet (add golangci-lint if available)
 	go vet ./...

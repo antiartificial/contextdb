@@ -90,7 +90,13 @@ func (r *TokenRegistry) GRPCStreamInterceptor() grpc.StreamServerInterceptor {
 			return status.Error(codes.Unauthenticated, "unauthorized")
 		}
 		tok, ok := r.authenticate(strings.TrimPrefix(v[0], "Bearer "))
-		if !ok || !tok.HasPermission(grpcPermission(info.FullMethod)) {
+		if !ok {
+			return status.Error(codes.PermissionDenied, "forbidden")
+		}
+		if tenant := md.Get("x-tenant-id"); len(tenant) > 0 && tenant[0] != tok.Tenant {
+			return status.Error(codes.PermissionDenied, "tenant mismatch")
+		}
+		if !tok.HasPermission(grpcPermission(info.FullMethod)) {
 			return status.Error(codes.PermissionDenied, "forbidden")
 		}
 		return h(srv, &authStream{ServerStream: ss, ctx: withTenant(withToken(ss.Context(), tok), tok.Tenant)})
@@ -111,12 +117,70 @@ func (r *TokenRegistry) authenticate(raw string) (Token, bool) {
 	}
 	return Token{}, false
 }
+
+func isPublicHealthPath(path string) bool {
+	return path == "/health" || path == "/healthz" || path == "/readyz"
+}
+
+func isPublicAdminShell(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := r.URL.Path
+	return p == "/admin" || p == "/admin/" || p == "/admin/debugger" || strings.HasPrefix(p, "/admin/assets/")
+}
+
+func namespaceRoute(p string) (string, bool) {
+	const prefix = "/v1/namespaces/"
+	if !strings.HasPrefix(p, prefix) {
+		return "", false
+	}
+	rest := p[len(prefix):]
+	idx := strings.IndexByte(rest, '/')
+	if idx < 0 || idx+1 >= len(rest) {
+		return "", false
+	}
+	return rest[idx+1:], true
+}
+
 func requiredPermission(r *http.Request) Permission {
-	if r.URL.Path == "/admin/" || strings.HasPrefix(r.URL.Path, "/admin/") {
+	p := r.URL.Path
+	if p == "/admin" || p == "/admin/" || strings.HasPrefix(p, "/admin/") {
 		return PermAdmin
 	}
-	if r.URL.Path == "/graphql" {
+	if p == "/metrics" || strings.HasPrefix(p, "/debug/") {
 		return PermAdmin
+	}
+	if p == "/graphql" {
+		return PermRead
+	}
+	if route, ok := namespaceRoute(p); ok {
+		// Operational/admin namespace routes require PermAdmin.
+		if route == "review/handoff-webhooks/deliver" ||
+			route == "review/handoff-webhooks/retry" ||
+			route == "acquisition/execute" ||
+			strings.HasPrefix(route, "acquisition/review/") ||
+			strings.HasPrefix(route, "review/worker/") ||
+			strings.HasPrefix(route, "recovery/") ||
+			strings.HasPrefix(route, "gdpr/") {
+			return PermAdmin
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return PermRead
+		}
+		// Read-only POST query routes require PermRead.
+		if r.Method == http.MethodPost {
+			if route == "retrieve" ||
+				route == "rank/explain" ||
+				route == "gaps" ||
+				route == "acquisition/plan" ||
+				route == "review/handoff-webhooks/plan" ||
+				strings.HasPrefix(route, "consensus/") ||
+				route == "query" {
+				return PermRead
+			}
+		}
+		return PermWrite
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return PermRead
@@ -128,7 +192,7 @@ func (r *TokenRegistry) Middleware(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if q.URL.Path == "/health" {
+		if isPublicHealthPath(q.URL.Path) || isPublicAdminShell(q) {
 			next.ServeHTTP(w, q)
 			return
 		}

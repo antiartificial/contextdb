@@ -89,6 +89,12 @@ type ConditionalNodeStore interface {
 	UpsertNodeIfVersion(ctx context.Context, n core.Node, expectedVersion uint64) (bool, error)
 }
 
+// AtomicNodeEdgeStore commits a version-checked node update and its audit edge
+// together. A false result means the node version changed before the commit.
+type AtomicNodeEdgeStore interface {
+	UpsertNodeAndEdgeIfVersion(ctx context.Context, n core.Node, expectedVersion uint64, edge core.Edge) (bool, error)
+}
+
 // ReviewLeaseStore is optionally implemented by graph backends that can
 // serialize review-worker cycles across processes. A busy lease returns
 // ErrReviewLeaseBusy. The caller must invoke the returned release function.
@@ -186,6 +192,13 @@ type EventLog interface {
 	// SinceAll returns all events after the given time, regardless of Processed state.
 	// Used by federation replication to ensure no events are missed.
 	SinceAll(ctx context.Context, ns string, after time.Time) ([]Event, error)
+}
+
+// EventLookup is optionally implemented by EventLog backends to support
+// indexed point lookups without scanning an entire namespace log.
+type EventLookup interface {
+	HasEvent(ctx context.Context, ns string, id uuid.UUID) (bool, error)
+	WriteIntentEvents(ctx context.Context, ns string, operationID uuid.UUID) ([]Event, error)
 }
 
 // EventType enumerates the kinds of writes recorded in the event log.

@@ -360,3 +360,42 @@ func TestAdminBeliefDebuggerAPIRejectsBadRequest(t *testing.T) {
 
 	is.Equal(w.Code, http.StatusBadRequest)
 }
+
+func TestAdminOperatorWorkflowsAndFeedback(t *testing.T) {
+	is := is.New(t)
+	ctx := context.Background()
+	db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})
+	defer db.Close()
+
+	ns := db.Namespace("ops-test", namespace.ModeGeneral)
+	wRes, err := ns.Write(ctx, client.WriteRequest{
+		Content:    "Database failover runbook verified",
+		SourceID:   "sre:docs",
+		Confidence: 0.7,
+	})
+	is.NoErr(err)
+	is.True(wRes.Admitted)
+
+	handler := New(db)
+
+	// Feedback action from debugger.
+	fbBody, _ := json.Marshal(map[string]any{
+		"namespace": "ops-test",
+		"node_id":   wRes.NodeID.String(),
+		"action":    "validate",
+	})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/admin/api/feedback", bytes.NewReader(fbBody)))
+	is.Equal(w.Code, http.StatusOK)
+
+	// Review queue, acquisition candidates, and recovery pending all respond 200.
+	for _, path := range []string{
+		"/admin/api/review/queue?ns=ops-test",
+		"/admin/api/acquisition/candidates?ns=ops-test",
+		"/admin/api/recovery/pending?ns=ops-test",
+	} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		is.Equal(w.Code, http.StatusOK)
+	}
+}

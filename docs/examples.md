@@ -4,7 +4,7 @@ title: Examples
 
 # Examples
 
-Batteries-included recipes for common use cases.
+Batteries-included recipes for common use cases. All Go examples use the public `pkg/client` and `pkg/advanced` packages (`import "github.com/antiartificial/contextdb/pkg/advanced"`).
 
 ## Belief system: channel fact-tracker
 
@@ -14,7 +14,7 @@ Track facts from multiple sources in a chat channel. Low-credibility sources are
 db := client.MustOpen(client.Options{})
 defer db.Close()
 
-ns := db.Namespace("channel:general", namespace.ModeBeliefSystem)
+ns := db.Namespace("channel:general", advanced.ModeBeliefSystem)
 
 // Register a trusted moderator
 ns.LabelSource(ctx, "moderator:alice", []string{"moderator"})
@@ -54,7 +54,7 @@ res, _ := ns.Write(ctx, client.WriteRequest{
 Store episodic memories from an autonomous agent. Memories decay naturally, so recent episodes rank higher than old ones.
 
 ```go
-ns := db.Namespace("agent:planner", namespace.ModeAgentMemory)
+ns := db.Namespace("agent:planner", advanced.ModeAgentMemory)
 
 // Store an episodic memory with fast decay
 ns.Write(ctx, client.WriteRequest{
@@ -62,7 +62,7 @@ ns.Write(ctx, client.WriteRequest{
     SourceID: "agent:self",
     Labels:   []string{"Episode"},
     Vector:   embed("User asked to refactor the auth module"),
-    MemType:  core.MemoryEpisodic, // half-life ~8.7 hours
+    MemType:  advanced.MemoryEpisodic, // half-life ~8.7 hours
 })
 
 // Store a semantic memory with slow decay
@@ -71,7 +71,7 @@ ns.Write(ctx, client.WriteRequest{
     SourceID: "agent:self",
     Labels:   []string{"Fact"},
     Vector:   embed("The auth module uses JWT tokens with RS256"),
-    MemType:  core.MemorySemantic, // half-life ~1.4 days
+    MemType:  advanced.MemorySemantic, // half-life ~1.4 days
 })
 
 // Retrieve: recency and utility are weighted heavily
@@ -86,7 +86,7 @@ results, _ := ns.Retrieve(ctx, client.RetrieveRequest{
 Use the general namespace mode for balanced similarity-first retrieval.
 
 ```go
-ns := db.Namespace("docs", namespace.ModeGeneral)
+ns := db.Namespace("docs", advanced.ModeGeneral)
 
 // Ingest documents in batch
 docs := []client.WriteRequest{
@@ -100,13 +100,22 @@ results, _ := ns.WriteBatch(ctx, docs)
 results, _ := ns.Retrieve(ctx, client.RetrieveRequest{
     Vector: embed("How does scoring work?"),
     TopK:   5,
-    ScoreParams: core.ScoreParams{
+    ScoreParams: advanced.ScoreParams{
         SimilarityWeight: 0.60,
         ConfidenceWeight: 0.25,
         RecencyWeight:    0.10,
         UtilityWeight:    0.05,
     },
 })
+
+// Pack results into an LLM context token budget
+envelope, _ := ns.RetrieveBudgeted(ctx, client.RetrieveRequest{
+    Text:      "How does scoring work?",
+    TopK:      20,
+    MaxTokens: 256,
+})
+fmt.Printf("packed %d/%d tokens (%d omitted)\n",
+    envelope.TokensUsed, envelope.TokenBudget, envelope.OmittedCount)
 ```
 
 ## Procedural memory: skill storage
@@ -114,7 +123,7 @@ results, _ := ns.Retrieve(ctx, client.RetrieveRequest{
 Store learned procedures and workflows. Procedural memories decay very slowly (half-life ~29 days).
 
 ```go
-ns := db.Namespace("skills", namespace.ModeProcedural)
+ns := db.Namespace("skills", advanced.ModeProcedural)
 
 // Store a learned skill
 skillID, _ := ns.Write(ctx, client.WriteRequest{
@@ -123,11 +132,11 @@ skillID, _ := ns.Write(ctx, client.WriteRequest{
     Labels:     []string{"Skill", "Deployment"},
     Vector:     embed("deploy build docker helm"),
     Confidence: 0.85,
-    MemType:    core.MemoryProcedural,
+    MemType:    advanced.MemoryProcedural,
 })
 
 // Link related skills with edges
-ns.AddEdge(ctx, core.Edge{
+ns.AddEdge(ctx, advanced.Edge{
     Src:    skillID.NodeID,
     Dst:    prerequisiteSkillID,
     Type:   "requires",
@@ -146,7 +155,7 @@ for _, wr := range walkResults {
 Query what the database knew at a specific point in time.
 
 ```go
-ns := db.Namespace("facts", namespace.ModeGeneral)
+ns := db.Namespace("facts", advanced.ModeGeneral)
 
 // Write a fact that's valid starting now
 ns.Write(ctx, client.WriteRequest{
@@ -216,11 +225,13 @@ curl http://localhost:7702/metrics
 
 ```go
 // Pipe syntax — natural for REPL and admin UI
-q, _ := dsl.ParsePipe(`search "project deadlines" | where confidence > 0.7 | weight recency:high | top 10`)
-req := dsl.ToRetrieveRequest(q)
+q, _ := advanced.ParsePipe(`search "project deadlines" | where confidence > 0.7 | weight recency:high | top 10`)
+req := advanced.ToRetrieveRequest(q)
+raw, _ := ns.Retrieve(ctx, req)
+filtered := advanced.FilterClientResults(raw, q)
 
 // CQL — structured queries for apps and config
-q, _ := dsl.ParseCQL(`
+q, _ = advanced.ParseCQL(`
   FIND "Go routing patterns"
   IN NAMESPACE docs
   WHERE source.credibility >= 0.8
@@ -231,7 +242,15 @@ q, _ := dsl.ParseCQL(`
 `)
 
 // Counterfactual: what would results look like without bot sources?
-q, _ := dsl.ParseCQL(`FIND "team updates" EXCLUDE SOURCES "bot-123", "spam-456"`)
+q, _ = advanced.ParseCQL(`FIND "team updates" EXCLUDE SOURCES "bot-123", "spam-456"`)
+```
+
+Or execute Pipe/CQL queries over REST:
+
+```bash
+curl -X POST http://127.0.0.1:7701/v1/namespaces/docs/query \
+  -H "Content-Type: application/json" \
+  -d '{"query": "search \"Go routing\" | where confidence > 0.7 | top 5"}'
 ```
 
 ## Belief reconciliation: when agents disagree
@@ -242,7 +261,7 @@ q, _ := dsl.ParseCQL(`FIND "team updates" EXCLUDE SOURCES "bot-123", "spam-456"`
 // Agent B: "The deploy uses canary releases" (confidence 0.7)
 
 // Get the structured disagreement
-diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
+diff, _ := advanced.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 for _, conflict := range diff.Conflicts {
     fmt.Printf("Conflict (gap: %.0f%%):\n", conflict.CredibilityGap*100)
@@ -264,7 +283,7 @@ for _, conflict := range diff.Conflicts {
 ## Narrative retrieval: "explain what you know"
 
 ```go
-formatter := retrieval.NewNarrativeFormatter(graph, vecs)
+formatter := advanced.NewNarrativeFormatter(graph, vecs)
 report, _ := formatter.Explain(ctx, "ops", claimNodeID)
 
 fmt.Println(report.Summary)
@@ -286,10 +305,10 @@ for _, ev := range report.Evidence {
 ## Knowledge gaps: "what don't I know?"
 
 ```go
-detector := retrieval.NewGapDetector(graph, vecs)
-gaps, _ := detector.DetectGaps(ctx, "docs", retrieval.GapQuery{TopK: 20, MaxGaps: 5})
+detector := advanced.NewGapDetector(graph, vecs)
+gaps, _ := detector.DetectGaps(ctx, "docs", advanced.GapQuery{TopK: 20, MaxGaps: 5})
 
-report := retrieval.BuildGapReport("docs", gaps, totalNodes)
+report := advanced.BuildGapReport("docs", gaps, totalNodes)
 fmt.Printf("Coverage: %.0f%%\n", report.CoverageScore*100)
 // Coverage: 73%
 
@@ -305,7 +324,7 @@ for _, gap := range gaps {
 ## Active learning: "what should I learn next?"
 
 ```go
-learner := retrieval.NewActiveLearner(graph)
+learner := advanced.NewActiveLearner(graph)
 suggestions, _ := learner.Suggest(ctx, "docs", 5)
 
 for _, s := range suggestions {
@@ -319,8 +338,8 @@ for _, s := range suggestions {
 ## GDPR erasure: audit-trailed right-to-be-forgotten
 
 ```go
-processor := compact.NewGDPRProcessor(graph, vecs, kv, eventLog)
-report, _ := processor.ProcessErasure(ctx, compact.ErasureRequest{
+processor := advanced.NewGDPRProcessor(graph, vecs, kv, eventLog)
+report, _ := processor.ProcessErasure(ctx, advanced.ErasureRequest{
     Namespace: "chat",
     SourceID:  "user:alice",
     Reason:    "GDPR Article 17 request",
@@ -335,7 +354,7 @@ fmt.Printf("Erased: %d nodes, %d vectors, %d edges invalidated\n",
 ## Cascade retraction: when a source claim is wrong
 
 ```go
-retractor := compact.NewBulkRetractor(graph)
+retractor := advanced.NewBulkRetractor(graph)
 
 // Retract everything from a discredited source
 result, _ := retractor.RetractBySource(ctx, "facts", "fake-news-bot", "source discredited")
@@ -352,7 +371,7 @@ fmt.Printf("Cascade retracted %d nodes across %d levels\n",
 
 ```go
 // Collect prediction outcomes over time
-outcomes := []observe.PredictionOutcome{
+outcomes := []advanced.PredictionOutcome{
     {Predicted: 0.9, Actual: 1.0},  // said 90% confident, was true
     {Predicted: 0.9, Actual: 1.0},
     {Predicted: 0.9, Actual: 0.0},  // said 90% confident, was false
@@ -360,13 +379,13 @@ outcomes := []observe.PredictionOutcome{
     // ... hundreds more
 }
 
-brier := observe.BrierScore(outcomes)
-ece := observe.ExpectedCalibrationError(outcomes, 10)
+brier := advanced.BrierScore(outcomes)
+ece := advanced.ExpectedCalibrationError(outcomes, 10)
 fmt.Printf("Brier: %.3f  ECE: %.3f\n", brier, ece)
 // Brier: 0.142  ECE: 0.089
 
 // Fit a Platt scaler to correct future predictions
-scaler := &observe.PlattScaler{}
+scaler := &advanced.PlattScaler{}
 scaler.Fit(outcomes, 50)
 
 // Now raw confidence 0.85 maps to calibrated probability
@@ -375,24 +394,18 @@ fmt.Printf("Raw: 0.85 → Calibrated: %.2f\n", calibrated)
 // Raw: 0.85 → Calibrated: 0.79
 ```
 
-## Federation: multi-instance shared memory
+## Multi-replica deployment with PostgreSQL + pgvector
+
+Run multiple stateless `contextdb` servers against one shared PostgreSQL 16+ database with `pgvector` and `pg_trgm`:
 
 ```bash
-# Instance A
-export CONTEXTDB_FEDERATION_ENABLED=true
-export CONTEXTDB_FEDERATION_BIND_ADDR=:7710
-export CONTEXTDB_FEDERATION_SEED_PEERS=instance-b:7710
-
-# Instance B
-export CONTEXTDB_FEDERATION_ENABLED=true
-export CONTEXTDB_FEDERATION_BIND_ADDR=:7710
-export CONTEXTDB_FEDERATION_SEED_PEERS=instance-a:7710
-
-# Both instances now share namespaces via gossip protocol.
-# Writes on instance A replicate to instance B within seconds.
-# Source credibility merges additively in Beta space —
-# two instances observing the same source produces more evidence, not conflicts.
+export CONTEXTDB_MODE=standard
+export CONTEXTDB_DSN="postgres://contextdb:secret@postgres:5432/contextdb?sslmode=require"
+export CONTEXTDB_AUTH_TOKENS='["acme:read:r-secret","acme:write:w-secret","acme:admin:a-secret"]'
+contextdb serve --grpc-addr 0.0.0.0:7700 --rest-addr 0.0.0.0:7701 --observe-addr 0.0.0.0:7702
 ```
+
+Advisory locks automatically serialize schema migrations, review worker cycles, and idempotent write coordination across replicas.
 
 ## Interference detection: protecting established knowledge
 

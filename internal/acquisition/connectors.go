@@ -310,12 +310,7 @@ func normalizeProviderConfig(cfg ProviderConfig, defaultBaseURL, defaultModel st
 	return cfg
 }
 
-func providerSourceID(provider string, req ConnectorRequest) string {
-	for _, source := range req.AllowedSourceIDs {
-		if strings.TrimSpace(source) != "" {
-			return strings.TrimSpace(source)
-		}
-	}
+func providerSourceID(provider string, _ ConnectorRequest) string {
 	return provider + ":web"
 }
 

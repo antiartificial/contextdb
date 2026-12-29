@@ -1,18 +1,25 @@
 package embedding
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"sync"
 )
 
-// Cached wraps an Embedder with an LRU cache that avoids re-embedding
+type cacheEntry struct {
+	key [32]byte
+	vec []float32
+}
+
+// Cached wraps an Embedder with a true LRU cache that avoids re-embedding
 // identical text. Thread-safe.
 type Cached struct {
 	inner    Embedder
-	mu       sync.RWMutex
-	cache    map[[32]byte][]float32
-	order    [][32]byte // insertion order for eviction
+	mu       sync.Mutex
+	items    map[[32]byte]*list.Element
+	lru      *list.List
 	maxItems int
 }
 
@@ -23,8 +30,8 @@ func NewCached(inner Embedder, maxItems int) *Cached {
 	}
 	return &Cached{
 		inner:    inner,
-		cache:    make(map[[32]byte][]float32, maxItems),
-		order:    make([][32]byte, 0, maxItems),
+		items:    make(map[[32]byte]*list.Element, maxItems),
+		lru:      list.New(),
 		maxItems: maxItems,
 	}
 }
@@ -38,17 +45,18 @@ func (c *Cached) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	var uncached []string
 	var uncachedIdx []int
 
-	c.mu.RLock()
+	c.mu.Lock()
 	for i, t := range texts {
 		key := sha256.Sum256([]byte(t))
-		if vec, ok := c.cache[key]; ok {
-			results[i] = vec
+		if elem, ok := c.items[key]; ok {
+			c.lru.MoveToFront(elem)
+			results[i] = elem.Value.(*cacheEntry).vec
 		} else {
 			uncached = append(uncached, t)
 			uncachedIdx = append(uncachedIdx, i)
 		}
 	}
-	c.mu.RUnlock()
+	c.mu.Unlock()
 
 	if len(uncached) == 0 {
 		return results, nil
@@ -58,21 +66,27 @@ func (c *Cached) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	if err != nil {
 		return nil, err
 	}
+	if len(vecs) != len(uncached) {
+		return nil, fmt.Errorf("embedder returned %d vectors for %d inputs", len(vecs), len(uncached))
+	}
 
 	c.mu.Lock()
 	for j, vec := range vecs {
 		results[uncachedIdx[j]] = vec
 		key := sha256.Sum256([]byte(uncached[j]))
-		if _, exists := c.cache[key]; !exists {
-			if len(c.order) >= c.maxItems {
-				// evict oldest
-				evict := c.order[0]
-				c.order = c.order[1:]
-				delete(c.cache, evict)
-			}
-			c.order = append(c.order, key)
+		if elem, ok := c.items[key]; ok {
+			elem.Value.(*cacheEntry).vec = vec
+			c.lru.MoveToFront(elem)
+			continue
 		}
-		c.cache[key] = vec
+		if c.lru.Len() >= c.maxItems {
+			if oldest := c.lru.Back(); oldest != nil {
+				c.lru.Remove(oldest)
+				delete(c.items, oldest.Value.(*cacheEntry).key)
+			}
+		}
+		elem := c.lru.PushFront(&cacheEntry{key: key, vec: vec})
+		c.items[key] = elem
 	}
 	c.mu.Unlock()
 

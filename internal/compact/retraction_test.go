@@ -218,23 +218,23 @@ func TestBulkRetractor_CascadeRetract_FullChain(t *testing.T) {
 	mustUpsert(t, graph, nodeB)
 	mustUpsert(t, graph, nodeC)
 
-	// A derived_from B: Src=A, Dst=B
+	// Canonical derives_from: Src=derived -> Dst=source.
+	// B derives_from A, C derives_from B; retracting source A cascades to B and C.
 	is.NoErr(graph.UpsertEdge(ctx, core.Edge{
 		ID:        uuid.New(),
 		Namespace: ns,
-		Src:       nodeA.ID,
-		Dst:       nodeB.ID,
+		Src:       nodeB.ID,
+		Dst:       nodeA.ID,
 		Type:      core.EdgeDerivedFrom,
 		Weight:    1.0,
 		ValidFrom: now.Add(-time.Hour),
 		TxTime:    now.Add(-time.Hour),
 	}))
-	// B derived_from C: Src=B, Dst=C
 	is.NoErr(graph.UpsertEdge(ctx, core.Edge{
 		ID:        uuid.New(),
 		Namespace: ns,
-		Src:       nodeB.ID,
-		Dst:       nodeC.ID,
+		Src:       nodeC.ID,
+		Dst:       nodeB.ID,
 		Type:      core.EdgeDerivedFrom,
 		Weight:    1.0,
 		ValidFrom: now.Add(-time.Hour),
@@ -291,12 +291,12 @@ func TestBulkRetractor_CascadeRetract_MaxDepth1(t *testing.T) {
 	mustUpsert(t, graph, nodeB)
 	mustUpsert(t, graph, nodeC)
 
-	// A derived_from B, B derived_from C
+	// B derives_from A, C derives_from B (Src=derived -> Dst=source).
 	is.NoErr(graph.UpsertEdge(ctx, core.Edge{
 		ID:        uuid.New(),
 		Namespace: ns,
-		Src:       nodeA.ID,
-		Dst:       nodeB.ID,
+		Src:       nodeB.ID,
+		Dst:       nodeA.ID,
 		Type:      core.EdgeDerivedFrom,
 		Weight:    1.0,
 		ValidFrom: now.Add(-time.Hour),
@@ -305,8 +305,8 @@ func TestBulkRetractor_CascadeRetract_MaxDepth1(t *testing.T) {
 	is.NoErr(graph.UpsertEdge(ctx, core.Edge{
 		ID:        uuid.New(),
 		Namespace: ns,
-		Src:       nodeB.ID,
-		Dst:       nodeC.ID,
+		Src:       nodeC.ID,
+		Dst:       nodeB.ID,
 		Type:      core.EdgeDerivedFrom,
 		Weight:    1.0,
 		ValidFrom: now.Add(-time.Hour),
@@ -356,10 +356,10 @@ func TestBulkRetractor_CascadeRetract_NoCycle(t *testing.T) {
 	mustUpsert(t, graph, nodeD)
 
 	for _, e := range []struct{ src, dst uuid.UUID }{
-		{nodeA.ID, nodeB.ID},
-		{nodeA.ID, nodeC.ID},
-		{nodeB.ID, nodeD.ID},
-		{nodeC.ID, nodeD.ID},
+		{nodeB.ID, nodeA.ID},
+		{nodeC.ID, nodeA.ID},
+		{nodeD.ID, nodeB.ID},
+		{nodeD.ID, nodeC.ID},
 	} {
 		is.NoErr(graph.UpsertEdge(ctx, core.Edge{
 			ID:        uuid.New(),

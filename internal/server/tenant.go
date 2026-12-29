@@ -41,6 +41,23 @@ func TenantInterceptor() grpc.UnaryServerInterceptor {
 	}
 }
 
+// TenantStreamInterceptor returns a gRPC stream server interceptor that
+// extracts tenant ID from "x-tenant-id" when not already set by auth.
+func TenantStreamInterceptor() grpc.StreamServerInterceptor {
+	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		ctx := ss.Context()
+		if TokenFromContext(ctx).Tenant == "" {
+			if md, ok := metadata.FromIncomingContext(ctx); ok {
+				if values := md.Get("x-tenant-id"); len(values) > 0 {
+					ctx = withTenant(ctx, values[0])
+					return handler(srv, &authStream{ServerStream: ss, ctx: ctx})
+				}
+			}
+		}
+		return handler(srv, ss)
+	}
+}
+
 // TenantMiddleware returns HTTP middleware that extracts tenant ID from
 // the "X-Tenant-ID" header or Bearer token prefix.
 func TenantMiddleware(next http.Handler) http.Handler {

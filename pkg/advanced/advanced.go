@@ -13,6 +13,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/dsl"
+	"github.com/antiartificial/contextdb/internal/embedding"
 	"github.com/antiartificial/contextdb/internal/ingest"
 	"github.com/antiartificial/contextdb/internal/namespace"
 	"github.com/antiartificial/contextdb/internal/observe"
@@ -160,15 +161,36 @@ func TraceInferenceChain(ctx context.Context, graph GraphStore, ns string, nodeI
 	return retrieval.TraceInferenceChain(ctx, graph, ns, nodeID, maxDepth)
 }
 
+// -- Embeddings ---------------------------------------------------------------
+
+type Embedder = embedding.Embedder
+type OpenAIOption = embedding.OpenAIOption
+
+func NewOpenAIEmbedder(baseURL, apiKey, model string, dimensions int, opts ...OpenAIOption) *embedding.OpenAI {
+	return embedding.NewOpenAI(baseURL, apiKey, model, dimensions, opts...)
+}
+
+func NewLocalEmbedder(baseURL string, dimensions int) *embedding.Local {
+	return embedding.NewLocal(baseURL, dimensions)
+}
+
+func NewCachedEmbedder(inner Embedder, maxItems int) *embedding.Cached {
+	return embedding.NewCached(inner, maxItems)
+}
+
 // -- DSL ----------------------------------------------------------------------
 
 type Query = dsl.Query
 type Predicate = dsl.Predicate
 type ScoreWeights = dsl.ScoreWeights
 
-func ParsePipe(input string) (*Query, error)           { return dsl.ParsePipe(input) }
+func ParseQuery(input string) (*Query, error)           { return dsl.Parse(input) }
+func ParsePipe(input string) (*Query, error)            { return dsl.ParsePipe(input) }
 func ParseCQL(input string) (*Query, error)             { return dsl.ParseCQL(input) }
 func ToRetrieveRequest(q *Query) client.RetrieveRequest { return dsl.ToRetrieveRequest(q) }
+func FilterClientResults(results []client.Result, q *Query) []client.Result {
+	return dsl.FilterClientResults(results, q)
+}
 
 // -- Retraction ---------------------------------------------------------------
 

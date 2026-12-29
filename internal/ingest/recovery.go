@@ -78,10 +78,11 @@ func PendingWrites(ctx context.Context, log store.EventLog, namespace string) ([
 // FeedbackPlan saves computed feedback state before source, node, and event
 // changes. A replay uses these values and never applies the Bayesian delta again.
 type FeedbackPlan struct {
-	ID     uuid.UUID    `json:"id"`
-	Source *core.Source `json:"source,omitempty"`
-	Node   core.Node    `json:"node"`
-	Event  store.Event  `json:"event"`
+	ID                  uuid.UUID    `json:"id"`
+	PreviousNodeVersion uint64       `json:"previous_node_version,omitempty"`
+	Source              *core.Source `json:"source,omitempty"`
+	Node                core.Node    `json:"node"`
+	Event               store.Event  `json:"event"`
 }
 
 func PersistFeedback(ctx context.Context, graph store.GraphStore, log store.EventLog, plan FeedbackPlan) error {
@@ -166,11 +167,14 @@ func applyFeedbackPlan(ctx context.Context, graph store.GraphStore, log store.Ev
 		if err != nil {
 			return err
 		}
-		if done == nil || current == nil {
+		switch {
+		case done != nil && current != nil && sameReplaySource(*current, *plan.Source):
+			// Already applied on an earlier attempt before stage ack.
+		case done == nil || current == nil || current.ClaimsAsserted <= plan.Source.ClaimsAsserted:
 			if err := graph.UpsertSource(ctx, *plan.Source); err != nil {
 				return err
 			}
-		} else if !reflect.DeepEqual(*current, *plan.Source) {
+		default:
 			return &RecoveryConflictError{OperationID: plan.ID, NodeID: plan.Node.ID, Reason: "current source differs"}
 		}
 		if err := feedbackEvent(ctx, log, ns, store.EventFeedbackStage, plan.ID, "source"); err != nil {
@@ -182,11 +186,14 @@ func applyFeedbackPlan(ctx context.Context, graph store.GraphStore, log store.Ev
 		if err != nil {
 			return err
 		}
-		if done == nil || current == nil {
+		switch {
+		case done != nil && current != nil && sameReplayNode(*current, plan.Node):
+			// Already applied on an earlier attempt before stage ack.
+		case done == nil || current == nil || (plan.PreviousNodeVersion > 0 && current.Version == plan.PreviousNodeVersion):
 			if err := graph.UpsertNode(ctx, plan.Node); err != nil {
 				return err
 			}
-		} else if !sameReplayNode(*current, plan.Node) {
+		default:
 			return &RecoveryConflictError{OperationID: plan.ID, NodeID: plan.Node.ID, Reason: "current node differs or has been retracted"}
 		}
 		if err := feedbackEvent(ctx, log, ns, store.EventFeedbackStage, plan.ID, "node"); err != nil {
@@ -221,6 +228,9 @@ func feedbackEvent(ctx context.Context, log store.EventLog, ns string, typ store
 	return log.Append(ctx, store.Event{ID: uuid.New(), Namespace: ns, Type: typ, Payload: payload, TxTime: time.Now()})
 }
 func eventExists(ctx context.Context, log store.EventLog, ns string, id uuid.UUID) (bool, error) {
+	if lookup, ok := log.(store.EventLookup); ok {
+		return lookup.HasEvent(ctx, ns, id)
+	}
 	events, err := log.SinceAll(ctx, ns, time.Time{})
 	if err != nil {
 		return false, err
@@ -282,8 +292,12 @@ func persist(ctx context.Context, graph store.GraphStore, vecs store.VectorIndex
 	}
 	ns := planNamespace(plan)
 	known := false
+	var completedStages map[string]struct{}
 	if lookup {
-		known, complete, persisted, err := findIntent(ctx, log, ns, plan.ID)
+		var complete bool
+		var persisted WritePlan
+		var err error
+		known, complete, persisted, completedStages, err = findIntent(ctx, log, ns, plan.ID)
 		if err != nil {
 			return err
 		}
@@ -306,7 +320,7 @@ func persist(ctx context.Context, graph store.GraphStore, vecs store.VectorIndex
 			return fmt.Errorf("append write intent: %w", err)
 		}
 	}
-	if err := apply(ctx, graph, vecs, log, plan, nil); err != nil {
+	if err := apply(ctx, graph, vecs, log, plan, completedStages); err != nil {
 		return &RecoveryError{OperationID: plan.ID, Err: err}
 	}
 	if err := appendComplete(ctx, log, ns, plan.ID); err != nil {
@@ -315,10 +329,15 @@ func persist(ctx context.Context, graph store.GraphStore, vecs store.VectorIndex
 	return nil
 }
 
-func findIntent(ctx context.Context, log store.EventLog, namespace string, id uuid.UUID) (known, complete bool, plan WritePlan, err error) {
-	events, err := log.SinceAll(ctx, namespace, time.Time{})
+func findIntent(ctx context.Context, log store.EventLog, namespace string, id uuid.UUID) (known, complete bool, plan WritePlan, stages map[string]struct{}, err error) {
+	var events []store.Event
+	if lookup, ok := log.(store.EventLookup); ok {
+		events, err = lookup.WriteIntentEvents(ctx, namespace, id)
+	} else {
+		events, err = log.SinceAll(ctx, namespace, time.Time{})
+	}
 	if err != nil {
-		return false, false, WritePlan{}, fmt.Errorf("read write recovery log: %w", err)
+		return false, false, WritePlan{}, nil, fmt.Errorf("read write recovery log: %w", err)
 	}
 	for _, event := range events {
 		switch event.Type {
@@ -326,6 +345,17 @@ func findIntent(ctx context.Context, log store.EventLog, namespace string, id uu
 			var candidate WritePlan
 			if json.Unmarshal(event.Payload, &candidate) == nil && candidate.ID == id {
 				known, plan = true, candidate
+			}
+		case store.EventWriteStage:
+			var stage struct {
+				OperationID uuid.UUID `json:"operation_id"`
+				Stage       string    `json:"stage"`
+			}
+			if json.Unmarshal(event.Payload, &stage) == nil && stage.OperationID == id && stage.Stage != "" {
+				if stages == nil {
+					stages = make(map[string]struct{})
+				}
+				stages[stage.Stage] = struct{}{}
 			}
 		case store.EventWriteComplete:
 			var completion struct {
@@ -336,7 +366,7 @@ func findIntent(ctx context.Context, log store.EventLog, namespace string, id uu
 			}
 		}
 	}
-	return known, complete, plan, nil
+	return known, complete, plan, stages, nil
 }
 
 // Recover replays every uncompleted intent for namespace. It reads SinceAll so
@@ -504,14 +534,71 @@ func planNamespace(plan WritePlan) string {
 }
 
 func sameReplayNode(current, intended core.Node) bool {
+	if current.ID != intended.ID ||
+		current.Namespace != intended.Namespace ||
+		current.ModelID != intended.ModelID ||
+		current.Fingerprint != intended.Fingerprint ||
+		current.Confidence != intended.Confidence ||
+		!current.ValidFrom.Equal(intended.ValidFrom) {
+		return false
+	}
+	if !sameOptionalTime(current.ValidUntil, intended.ValidUntil) {
+		return false
+	}
+	if !sameStringSlice(current.Labels, intended.Labels) {
+		return false
+	}
+	if !sameJSONMap(current.Properties, intended.Properties) {
+		return false
+	}
+	// Postgres nodes table does not store raw vector blobs (stored in vector_entries).
+	if len(current.Vector) > 0 && len(intended.Vector) > 0 && !reflect.DeepEqual(current.Vector, intended.Vector) {
+		return false
+	}
+	return true
+}
+
+func sameReplaySource(current, intended core.Source) bool {
 	return current.ID == intended.ID &&
 		current.Namespace == intended.Namespace &&
-		reflect.DeepEqual(current.Labels, intended.Labels) &&
-		reflect.DeepEqual(current.Properties, intended.Properties) &&
-		reflect.DeepEqual(current.Vector, intended.Vector) &&
-		current.ModelID == intended.ModelID &&
-		current.Fingerprint == intended.Fingerprint &&
-		current.Confidence == intended.Confidence &&
-		current.ValidFrom.Equal(intended.ValidFrom) &&
-		current.ValidUntil == nil && intended.ValidUntil == nil
+		current.ExternalID == intended.ExternalID &&
+		sameStringSlice(current.Labels, intended.Labels) &&
+		current.Alpha == intended.Alpha &&
+		current.Beta == intended.Beta &&
+		current.ClaimsAsserted == intended.ClaimsAsserted &&
+		current.ClaimsValidated == intended.ClaimsValidated &&
+		current.ClaimsRefuted == intended.ClaimsRefuted
+}
+
+func sameOptionalTime(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Equal(*b)
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func sameJSONMap(a, b map[string]any) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return reflect.DeepEqual(a, b)
+	}
+	var an, bn any
+	if json.Unmarshal(ab, &an) != nil || json.Unmarshal(bb, &bn) != nil {
+		return reflect.DeepEqual(a, b)
+	}
+	return reflect.DeepEqual(an, bn)
 }

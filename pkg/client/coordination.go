@@ -2,9 +2,11 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/antiartificial/contextdb/internal/store"
 )
@@ -45,13 +47,28 @@ func (h *NamespaceHandle) acquireCoordinationLease(ctx context.Context, scope, k
 	if !ok {
 		return func() {}, nil
 	}
-	release, err := leases.AcquireReviewLease(ctx, h.cfg.ID+":"+scope+":"+strings.TrimSpace(key))
-	if err != nil {
-		return nil, fmt.Errorf("acquire %s lease: %w", scope, err)
-	}
-	return func() {
-		if err := release(); err != nil {
-			h.db.logger.Error("release coordination lease", "scope", scope, "error", err)
+	leaseKey := h.cfg.ID + ":" + scope + ":" + strings.TrimSpace(key)
+	deadline := time.Now().Add(5 * time.Second)
+	backoff := 15 * time.Millisecond
+	for {
+		release, err := leases.AcquireReviewLease(ctx, leaseKey)
+		if err == nil {
+			return func() {
+				if err := release(); err != nil {
+					h.db.logger.Error("release coordination lease", "scope", scope, "error", err)
+				}
+			}, nil
 		}
-	}, nil
+		if !errors.Is(err, store.ErrReviewLeaseBusy) || time.Now().After(deadline) {
+			return nil, fmt.Errorf("acquire %s lease: %w", scope, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("acquire %s lease: %w", scope, ctx.Err())
+		case <-time.After(backoff):
+		}
+		if backoff < 50*time.Millisecond {
+			backoff += 10 * time.Millisecond
+		}
+	}
 }

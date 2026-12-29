@@ -4,46 +4,51 @@ title: Playground
 
 # Playground
 
-The hosted kitchen-sink playground is the separate [`antiartificial/context-kitchen-sink`](https://github.com/antiartificial/context-kitchen-sink) app. It is the interactive demo surface for scenarios, source credibility, contradiction workflows, agent memory, auditor epistemics, DSL exploration, and current system checks.
+The hosted kitchen-sink playground is the separate [`antiartificial/context-kitchen-sink`](https://github.com/antiartificial/context-kitchen-sink) app. It is the interactive web playground for multi-source credibility, contradiction workflows, agent memory, auditor epistemics, Query DSL exploration, and live system checks.
 
-This page is the companion CLI checklist for trying the same major contextdb surfaces from a local server.
+This page is the companion CLI checklist for trying the same `v1.0.0` ContextDB features against a local server.
 
 ## Start a local server
 
 ```bash
-go run ./cmd/contextdb \
-  --rest-addr :7701 \
-  --observe-addr :7702
+go run ./cmd/contextdb serve \
+  --rest-addr 127.0.0.1:7701 \
+  --observe-addr 127.0.0.1:7702
 ```
 
-Open the admin dashboard:
+Open the embedded Admin UI:
 
 ```bash
-open http://localhost:7702/admin/
+open http://127.0.0.1:7702/admin/
 ```
 
-## Health and feature surface
+When running with `--auth-tokens '["demo:admin:secret"]'`, paste `demo:admin:secret` into the **Bearer Token** bar at the top of `/admin/` and click **Apply**.
+
+## Health, readiness, and introspection
 
 ```bash
-curl http://localhost:7701/v1/ping
-curl http://localhost:7701/v1/version
-curl http://localhost:7701/v1/features
-curl http://localhost:7702/admin/api/metrics
+curl http://127.0.0.1:7702/healthz
+curl http://127.0.0.1:7702/readyz
+curl http://127.0.0.1:7701/v1/ping
+curl http://127.0.0.1:7701/v1/version
+curl http://127.0.0.1:7701/v1/backends
+curl http://127.0.0.1:7702/admin/api/metrics
 ```
 
-## Write and retrieve
+## Write, retrieve, and token budgets
 
 ```bash
-curl -X POST http://localhost:7701/v1/namespaces/playground/write \
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/write \
   -H "Content-Type: application/json" \
   -d '{
-    "content": "contextdb combines vector search, graph evidence, source trust, recency, and utility.",
+    "content": "contextdb combines vector search, lexical matching, graph evidence, source trust, recency, and utility.",
     "source_id": "playground/docs",
     "labels": ["Claim", "Playground"],
     "confidence": 0.92
   }'
 
-curl -X POST http://localhost:7701/v1/namespaces/playground/retrieve \
+# Standard hybrid retrieve with custom weights
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/retrieve \
   -H "Content-Type: application/json" \
   -d '{
     "text": "How does contextdb rank knowledge?",
@@ -55,14 +60,39 @@ curl -X POST http://localhost:7701/v1/namespaces/playground/retrieve \
       "utility_weight": 0.1
     }
   }'
+
+# Token-budgeted retrieval envelope (packs ranked hits into max_tokens)
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/retrieve \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "How does contextdb rank knowledge?",
+    "top_k": 10,
+    "max_tokens": 120
+  }'
 ```
 
-## Explain ranking
+## Query DSL (Pipe syntax and CQL)
 
-After writing at least two related nodes, compare their ranking factors:
+Execute Pipe or CQL queries directly through `/v1/namespaces/{ns}/query`:
 
 ```bash
-curl -X POST http://localhost:7701/v1/namespaces/playground/rank/explain \
+# Pipe syntax
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/query \
+  -H "Content-Type: application/json" \
+  -d '{"query": "search \"rank knowledge\" | where confidence >= 0.7 | top 5"}'
+
+# CQL syntax
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/query \
+  -H "Content-Type: application/json" \
+  -d '{"query": "FIND \"rank knowledge\" WHERE confidence >= 0.7 WEIGHT confidence=high LIMIT 5"}'
+```
+
+## Explain ranking and belief diff
+
+Compare two nodes' ranking factors or inspect active conflicts across the namespace:
+
+```bash
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/rank/explain \
   -H "Content-Type: application/json" \
   -d '{
     "node_id": "NODE_UUID",
@@ -70,9 +100,9 @@ curl -X POST http://localhost:7701/v1/namespaces/playground/rank/explain \
     "text": "How does contextdb rank knowledge?",
     "max_depth": 2
   }'
-```
 
-The response includes a summary, margin, score-factor deltas, and graph evidence when available.
+curl "http://127.0.0.1:7701/v1/namespaces/playground/belief-diff"
+```
 
 ## Ranking evaluation
 
@@ -82,20 +112,21 @@ contextdb eval ranking --markdown-out ranking-eval.md
 contextdb eval ranking --compare ranking-eval.json --diff-markdown
 ```
 
-In the admin UI, open **Ranking Evaluation**, choose a `Top K`, and optionally load a previous `ranking-eval-v*.json` baseline for an in-browser delta.
+In the Admin UI, open **Ranking Evaluation**, choose a `Top K`, click **Run Eval**, and optionally load a previous `ranking-eval-v*.json` baseline for an in-browser delta.
 
 ## Knowledge acquisition dry-run
 
 ```bash
-curl -X POST http://localhost:7701/v1/namespaces/playground/acquisition/plan \
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/acquisition/plan \
   -H "Content-Type: application/json" \
   -d '{"budget": 5, "max_gaps": 3}'
 
-curl -X POST http://localhost:7701/v1/namespaces/playground/acquisition/execute \
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/acquisition/execute \
   -H "Content-Type: application/json" \
   -d '{
     "budget": 2,
     "max_results": 3,
+    "review_before_admission": true,
     "allowed_source_ids": ["playground/docs"],
     "connectors": [
       {
@@ -109,7 +140,7 @@ curl -X POST http://localhost:7701/v1/namespaces/playground/acquisition/execute 
   }'
 ```
 
-Add `"execute": true` only after the dry-run payload is reviewed and the connector endpoint is real.
+Add `"execute": true` only after reviewing the dry-run payload. Staged candidates stay outside the graph until approved in the **Operations** tab or via `POST /acquisition/review/candidates/{id}/approve`.
 
 ## Provider-backed connector server
 
@@ -117,51 +148,27 @@ Add `"execute": true` only after the dry-run payload is reviewed and the connect
 OPENAI_API_KEY=... \
 XAI_API_KEY=... \
 ANTHROPIC_API_KEY=... \
+CONTEXTDB_CONNECTOR_AUTH_TOKEN=connector-secret \
 contextdb connectors serve \
-  --addr :7780 \
+  --addr 127.0.0.1:7780 \
   --providers openai,xai,anthropic \
   --allowed-domains docs.example.com,github.com
 ```
 
-Then use an endpoint such as `http://localhost:7780/openai/search` in the acquisition execution connector list.
+## Operator dashboard workflow
 
-## Receipts and retry guidance
+Use the embedded Admin UI on observe port `7702` for end-to-end inspection and operations:
 
-```bash
-curl "http://localhost:7701/v1/namespaces/playground/acquisition/receipts"
-curl "http://localhost:7701/v1/namespaces/playground/acquisition/retry-candidates"
-curl "http://localhost:7701/v1/namespaces/playground/acquisition/retry-recommendations"
-```
+1. Open `http://127.0.0.1:7702/admin/`.
+2. Check **Metrics** for runtime health, ingest/retrieval rates, and P95 latency.
+3. Open **Operations** to resolve review queue items, approve or reject acquisition candidates, reconcile pending recovery writes, or run time-travel queries.
+4. Open **Belief Debugger** to search claims, inspect source trust timelines and contradiction paths, and trigger **Validate**, **Refute**, **Useful**, or **Stale** actions directly on a claim.
+5. Open **Explain Rank** to compare score-factor deltas between two nodes.
 
-## Debugger workflow
-
-Use the admin UI for the most complete debugger experience:
-
-1. Open `http://localhost:7702/admin/`.
-2. Search the `playground` namespace.
-3. Inspect a node to view source context, confidence history, contradiction paths, and graph neighbors.
-4. Add two search results to **Explain Rank** to compare score factors.
-
-## Release and docs checks
+## Release and docs verification
 
 ```bash
 npm run docs:build
 contextdb docs schema-catalog verify --report --annotations
-contextdb eval ranking baseline manifest verify --manifest ranking-baseline-manifest.json --report
-contextdb closure-bundle verify --manifest closure-bundle-manifest.json --report
+contextdb doctor --url http://127.0.0.1:7701 --observe-url http://127.0.0.1:7702 --sample-write
 ```
-
-These commands match the current reliability direction: local docs build, published schema catalog verification, ranking baseline artifact verification, and closure bundle verification.
-
-## Hosted kitchen sink status
-
-The current playground repo now includes a **System** tab for:
-
-- Current contextdb version and feature-surface status.
-- Acquisition connector dry-run preview.
-- Acquisition receipt and retry recommendation inspection.
-- Explain-rank comparison over seeded auditor claims.
-
-The full Svelte admin dashboard still lives in the main contextdb server on observe port `7702`. That dashboard is the first-class place for ranking evaluation, metrics, source-trust timelines, contradiction-path summaries, graph/source context, and debugger compare workflows.
-
-The older `test_contextdb.py` script in this repository is only a lightweight illustrative smoke script and does not cover current features such as acquisition connectors, receipt retries, ranking baselines, schema catalog verification, or the Svelte debugger.

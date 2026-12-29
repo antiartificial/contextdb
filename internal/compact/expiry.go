@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/store"
 )
 
@@ -127,9 +128,17 @@ func (w *ExpiryWorker) scan(ctx context.Context) {
 	horizon := now.Add(w.config.Horizon)
 	var newAlerts []ExpiryAlert
 
+	type nodeIterator interface {
+		AllNodes(ctx context.Context, ns string) ([]core.Node, error)
+	}
 	for _, ns := range w.config.Namespaces {
-		// Retrieve all nodes valid right now; we then inspect their ValidUntil.
-		nodes, err := w.graph.ValidAt(ctx, ns, now, nil)
+		var nodes []core.Node
+		var err error
+		if ni, ok := w.graph.(nodeIterator); ok {
+			nodes, err = ni.AllNodes(ctx, ns)
+		} else {
+			nodes, err = w.graph.ValidAt(ctx, ns, now, nil)
+		}
 		if err != nil {
 			w.logger.Error("expiry scan failed", "namespace", ns, "error", err)
 			continue

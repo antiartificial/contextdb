@@ -95,8 +95,12 @@ const results = await ns.retrieve({
 });
 
 for (const r of results) {
-  console.log(`${r.score.toFixed(2)} ${r.node.properties.text}`);
+  console.log(`${r.score.toFixed(2)} ${r.properties.text}`);
 }
+
+// Token-budgeted retrieval envelope
+const envelope = await ns.retrieveBudgeted({ text: "routing patterns", maxTokens: 200 });
+console.log(envelope.tokensUsed, envelope.omittedCount);
 
 // Retract one source's support without removing other corroboration.
 await ns.retractSourceAssertion("<node-uuid>", "ledger", "corrected");
@@ -119,12 +123,16 @@ await ns.retractSourceAssertion("<node-uuid>", "ledger", "corrected");
 
 | Field | Type | Description |
 |:------|:-----|:------------|
-| `node` | `Node` | Full node with labels, properties, metadata |
+| `id` | `string` | Node UUID |
+| `namespace` | `string` | Namespace name |
+| `labels` | `string[]` | Node labels |
+| `properties` | `Record<string, unknown>` | Node properties (including `text` and `source_id`) |
 | `score` | `number` | Composite score [0, 1] |
 | `similarityScore` | `number` | Vector similarity component |
 | `confidenceScore` | `number` | Confidence component |
 | `recencyScore` | `number` | Recency component |
 | `utilityScore` | `number` | Utility component |
+| `scoreBreakdown` | `ScoreBreakdown` | Weighted component contributions |
 | `retrievalSource` | `string` | "vector", "graph", or "fused" |
 
 ## Ingest text

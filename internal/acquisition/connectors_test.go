@@ -108,7 +108,7 @@ func TestExecuteAnthropicConnectorUsesMessagesWebSearchTool(t *testing.T) {
 	is.Equal(request["model"], "claude-test")
 	is.Equal(len(resp.Items), 1)
 	is.Equal(resp.Items[0].URL, "https://docs.example.com/api")
-	is.Equal(resp.Items[0].SourceID, "claude:web")
+	is.Equal(resp.Items[0].SourceID, "anthropic:web")
 	is.Equal(resp.Items[0].Metadata["provider"], "anthropic")
 }
 

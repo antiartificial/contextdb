@@ -2,7 +2,6 @@ package remote
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,6 +29,18 @@ func (g *GraphStore) UpsertNodeIfVersion(ctx context.Context, n core.Node, expec
 		Node            core.Node `json:"node"`
 		ExpectedVersion uint64    `json:"expected_version"`
 	}{Node: n, ExpectedVersion: expectedVersion}, &resp)
+	return resp.Updated, err
+}
+
+func (g *GraphStore) UpsertNodeAndEdgeIfVersion(ctx context.Context, n core.Node, expectedVersion uint64, edge core.Edge) (bool, error) {
+	var resp struct {
+		Updated bool `json:"updated"`
+	}
+	err := invoke(ctx, g.conn, "UpsertNodeAndEdgeIfVersion", &struct {
+		Node            core.Node `json:"node"`
+		ExpectedVersion uint64    `json:"expected_version"`
+		Edge            core.Edge `json:"edge"`
+	}{Node: n, ExpectedVersion: expectedVersion, Edge: edge}, &resp)
 	return resp.Updated, err
 }
 
@@ -84,7 +95,7 @@ func (g *GraphStore) AsOf(ctx context.Context, ns string, id uuid.UUID, t time.T
 		return nil, err
 	}
 	for i := len(nodes) - 1; i >= 0; i-- {
-		if nodes[i].IsValidAt(t) {
+		if !nodes[i].TxTime.After(t) && nodes[i].IsValidAt(t) {
 			return &nodes[i], nil
 		}
 	}
@@ -210,31 +221,23 @@ func (g *GraphStore) Walk(ctx context.Context, q store.WalkQuery) ([]core.Node, 
 }
 
 func (g *GraphStore) RetractNode(ctx context.Context, ns string, id uuid.UUID, reason string, at time.Time) error {
-	// Composite operation over existing RPCs: get, modify, upsert + create edge.
-	n, err := g.GetNode(ctx, ns, id)
-	if err != nil {
-		return err
-	}
-	if n == nil {
-		return fmt.Errorf("node %s not found in namespace %s", id, ns)
-	}
+	var resp struct{}
+	return invoke(ctx, g.conn, "RetractNode", &struct {
+		Namespace string    `json:"namespace"`
+		ID        string    `json:"id"`
+		Reason    string    `json:"reason"`
+		At        time.Time `json:"at"`
+	}{Namespace: ns, ID: id.String(), Reason: reason, At: at}, &resp)
+}
 
-	n.ValidUntil = &at
-	if err := g.UpsertNode(ctx, *n); err != nil {
-		return err
+func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.ScoredNode, error) {
+	var resp struct {
+		Results []core.ScoredNode `json:"results"`
 	}
-
-	return g.UpsertEdge(ctx, core.Edge{
-		ID:         uuid.New(),
-		Namespace:  ns,
-		Src:        id,
-		Dst:        id,
-		Type:       core.EdgeRetracted,
-		Weight:     1.0,
-		Properties: map[string]any{"reason": reason},
-		ValidFrom:  at,
-		TxTime:     at,
-	})
+	err := invoke(ctx, g.conn, "SearchText", &struct {
+		Query store.TextQuery `json:"query"`
+	}{Query: q}, &resp)
+	return resp.Results, err
 }
 
 func (g *GraphStore) UpsertSource(ctx context.Context, s core.Source) error {
@@ -262,12 +265,28 @@ func (g *GraphStore) GetSourceByExternalID(ctx context.Context, ns, externalID s
 	return resp.Source, nil
 }
 
-func (g *GraphStore) Diff(_ context.Context, _ string, _, _ time.Time) ([]store.NodeDiff, error) {
-	return nil, fmt.Errorf("not supported on remote store")
+func (g *GraphStore) Diff(ctx context.Context, ns string, t1, t2 time.Time) ([]store.NodeDiff, error) {
+	var resp struct {
+		Diffs []store.NodeDiff `json:"diffs"`
+	}
+	err := invoke(ctx, g.conn, "Diff", &struct {
+		Namespace string    `json:"namespace"`
+		From      time.Time `json:"from"`
+		To        time.Time `json:"to"`
+	}{Namespace: ns, From: t1, To: t2}, &resp)
+	return resp.Diffs, err
 }
 
-func (g *GraphStore) ValidAt(_ context.Context, _ string, _ time.Time, _ []string) ([]core.Node, error) {
-	return nil, fmt.Errorf("not supported on remote store")
+func (g *GraphStore) ValidAt(ctx context.Context, ns string, t time.Time, labels []string) ([]core.Node, error) {
+	var resp struct {
+		Nodes []core.Node `json:"nodes"`
+	}
+	err := invoke(ctx, g.conn, "ValidAt", &struct {
+		Namespace string    `json:"namespace"`
+		AsOf      time.Time `json:"as_of"`
+		Labels    []string  `json:"labels"`
+	}{Namespace: ns, AsOf: t, Labels: labels}, &resp)
+	return resp.Nodes, err
 }
 
 func (g *GraphStore) UpdateCredibility(ctx context.Context, ns string, id uuid.UUID, delta float64) error {

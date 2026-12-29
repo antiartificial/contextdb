@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/antiartificial/contextdb/internal/outbound"
 	"github.com/antiartificial/contextdb/internal/store"
 	"github.com/google/uuid"
 	"io"
@@ -452,13 +453,15 @@ func (h *NamespaceHandle) reviewHandoffWebhookDeliveriesForDigests(ctx context.C
 }
 
 func executeReviewHandoffWebhook(ctx context.Context, req ReviewHandoffWebhookRequest, delivery ReviewHandoffWebhookDelivery) ReviewHandoffWebhookDelivery {
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
+	timeout := outbound.ClampTimeout(req.Timeout, 5*time.Second)
 	client := req.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		if _, err := outbound.ValidateURL(delivery.TargetURL); err != nil {
+			delivery.Executed = true
+			delivery.Error = err.Error()
+			return delivery
+		}
+		client = outbound.NewSafeClient(timeout)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

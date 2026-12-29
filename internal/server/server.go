@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 
 	"github.com/antiartificial/contextdb/internal/admin"
 	"github.com/antiartificial/contextdb/internal/federation"
@@ -17,24 +19,39 @@ import (
 	"github.com/antiartificial/contextdb/pkg/client"
 )
 
+const (
+	defaultMaxBodyBytes   = 4 << 20 // 4 MiB
+	defaultReadHeaderTime = 10 * time.Second
+	defaultReadTime       = 30 * time.Second
+	defaultWriteTime      = 60 * time.Second
+	defaultIdleTime       = 120 * time.Second
+)
+
 // Config configures the unified server.
 type Config struct {
-	GRPCAddr    string // default: ":7700"
-	RESTAddr    string // default: ":7701"
-	ObserveAddr string // default: ":7702"
-	Federation  federation.Config
-	AuthTokens  string
+	GRPCAddr     string // default: "127.0.0.1:7700"
+	RESTAddr     string // default: "127.0.0.1:7701"
+	ObserveAddr  string // default: "127.0.0.1:7702"
+	Federation   federation.Config
+	AuthTokens   string
+	TLSCertFile  string
+	TLSKeyFile   string
+	CORSOrigins  []string
+	MaxBodyBytes int64
 }
 
 func (c Config) withDefaults() Config {
 	if c.GRPCAddr == "" {
-		c.GRPCAddr = ":7700"
+		c.GRPCAddr = "127.0.0.1:7700"
 	}
 	if c.RESTAddr == "" {
-		c.RESTAddr = ":7701"
+		c.RESTAddr = "127.0.0.1:7701"
 	}
 	if c.ObserveAddr == "" {
-		c.ObserveAddr = ":7702"
+		c.ObserveAddr = "127.0.0.1:7702"
+	}
+	if c.MaxBodyBytes <= 0 {
+		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	return c
 }
@@ -77,6 +94,19 @@ func (s *Server) Start() error {
 			return fmt.Errorf("configure auth: %w", err)
 		}
 	}
+	useTLS := strings.TrimSpace(s.config.TLSCertFile) != "" || strings.TrimSpace(s.config.TLSKeyFile) != ""
+	var grpcOpts []grpc.ServerOption
+	if useTLS {
+		if strings.TrimSpace(s.config.TLSCertFile) == "" || strings.TrimSpace(s.config.TLSKeyFile) == "" {
+			return fmt.Errorf("both TLSCertFile and TLSKeyFile are required for TLS")
+		}
+		creds, err := credentials.NewServerTLSFromFile(s.config.TLSCertFile, s.config.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("configure tls: %w", err)
+		}
+		grpcOpts = append(grpcOpts, grpc.Creds(creds))
+	}
+
 	// Bind every configured listener before serving any request. This makes a
 	// port conflict an immediate startup error and avoids a partially running
 	// server when REST or observability cannot bind.
@@ -115,16 +145,17 @@ func (s *Server) Start() error {
 	}
 
 	// gRPC server
-	s.grpcServer = grpc.NewServer(
+	grpcOpts = append(grpcOpts,
 		grpc.ChainUnaryInterceptor(s.auth.GRPCInterceptor(), TenantInterceptor()),
-		grpc.ChainStreamInterceptor(s.auth.GRPCStreamInterceptor()),
+		grpc.ChainStreamInterceptor(s.auth.GRPCStreamInterceptor(), TenantStreamInterceptor()),
 		FormatGRPCCodec(),
 	)
+	s.grpcServer = grpc.NewServer(grpcOpts...)
 	grpcSvc := NewGRPCService(s.db)
 	grpcSvc.Register(s.grpcServer)
 
 	go func() {
-		s.logger.Info("gRPC server started", "addr", s.config.GRPCAddr)
+		s.logger.Info("gRPC server started", "addr", s.config.GRPCAddr, "tls", useTLS)
 		if err := s.grpcServer.Serve(grpcLis); err != nil {
 			s.logger.Error("gRPC server error", "error", err)
 		}
@@ -132,36 +163,111 @@ func (s *Server) Start() error {
 
 	// REST server
 	restSvc := NewRESTServer(s.db)
-	restHandler := s.auth.Middleware(TenantMiddleware(restSvc.Handler()))
+	restHandler := corsMiddleware(s.config.CORSOrigins,
+		maxBodyBytesMiddleware(s.config.MaxBodyBytes,
+			s.auth.Middleware(TenantMiddleware(restSvc.Handler())),
+		),
+	)
 	s.restServer = &http.Server{
-		Addr:    s.config.RESTAddr,
-		Handler: restHandler,
+		Addr:              s.config.RESTAddr,
+		Handler:           restHandler,
+		ReadHeaderTimeout: defaultReadHeaderTime,
+		ReadTimeout:       defaultReadTime,
+		WriteTimeout:      defaultWriteTime,
+		IdleTimeout:       defaultIdleTime,
 	}
 	go func() {
-		s.logger.Info("REST server started", "addr", s.config.RESTAddr)
-		if err := s.restServer.Serve(restLis); err != nil && err != http.ErrServerClosed {
-			s.logger.Error("REST server error", "error", err)
+		s.logger.Info("REST server started", "addr", s.config.RESTAddr, "tls", useTLS)
+		var serveErr error
+		if useTLS {
+			serveErr = s.restServer.ServeTLS(restLis, s.config.TLSCertFile, s.config.TLSKeyFile)
+		} else {
+			serveErr = s.restServer.Serve(restLis)
+		}
+		if serveErr != nil && serveErr != http.ErrServerClosed {
+			s.logger.Error("REST server error", "error", serveErr)
 		}
 	}()
 
-	// Observe server (metrics, pprof, health)
+	// Observe server (metrics, pprof, health, admin UI)
 	if s.reg != nil {
 		obsMux := http.NewServeMux()
-		obsMux.Handle("/", observe.Handler(s.reg))
-		obsMux.Handle("/admin/", admin.New(s.db))
+		obsMux.Handle("/", observe.HandlerWithDB(s.reg, s.db))
+		obsMux.Handle("/admin/", admin.NewWithTenant(s.db, TenantFromContext))
+		obsHandler := corsMiddleware(s.config.CORSOrigins,
+			maxBodyBytesMiddleware(s.config.MaxBodyBytes,
+				s.auth.Middleware(TenantMiddleware(obsMux)),
+			),
+		)
 		s.obsServer = &http.Server{
-			Addr:    s.config.ObserveAddr,
-			Handler: s.auth.Middleware(obsMux),
+			Addr:              s.config.ObserveAddr,
+			Handler:           obsHandler,
+			ReadHeaderTimeout: defaultReadHeaderTime,
+			ReadTimeout:       defaultReadTime,
+			WriteTimeout:      defaultWriteTime,
+			IdleTimeout:       defaultIdleTime,
 		}
 		go func() {
-			s.logger.Info("observe server started", "addr", s.config.ObserveAddr)
-			if err := s.obsServer.Serve(obsLis); err != nil && err != http.ErrServerClosed {
-				s.logger.Error("observe server error", "error", err)
+			s.logger.Info("observe server started", "addr", s.config.ObserveAddr, "tls", useTLS)
+			var serveErr error
+			if useTLS {
+				serveErr = s.obsServer.ServeTLS(obsLis, s.config.TLSCertFile, s.config.TLSKeyFile)
+			} else {
+				serveErr = s.obsServer.Serve(obsLis)
+			}
+			if serveErr != nil && serveErr != http.ErrServerClosed {
+				s.logger.Error("observe server error", "error", serveErr)
 			}
 		}()
 	}
 
 	return nil
+}
+
+func maxBodyBytesMiddleware(limit int64, next http.Handler) http.Handler {
+	if limit <= 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func corsMiddleware(origins []string, next http.Handler) http.Handler {
+	if len(origins) == 0 {
+		return next
+	}
+	allowed := make(map[string]bool, len(origins))
+	wildcard := false
+	for _, o := range origins {
+		o = strings.TrimSpace(o)
+		if o == "*" {
+			wildcard = true
+		} else if o != "" {
+			allowed[o] = true
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && (wildcard || allowed[origin]) {
+			if wildcard {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			} else {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Add("Vary", "Origin")
+			}
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Tenant-ID")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Stop gracefully shuts down all servers.

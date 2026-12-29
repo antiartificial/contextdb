@@ -104,14 +104,16 @@ func (r *BulkRetractor) cascadeWalk(ctx context.Context, ns string, nodeID uuid.
 		result.CascadeDepth = depth
 	}
 
-	// Find nodes that derive FROM this node (this node is the source of derivation)
-	edges, err := r.graph.EdgesFrom(ctx, ns, nodeID, []string{core.EdgeDerivedFrom})
+	// Canonical EdgeDerivedFrom direction is Src=derived -> Dst=source (see core/edge.go,
+	// raptor.go, consolidate.go). Retracting a source cascades to nodes whose
+	// derives_from edge points to this node (EdgesTo -> e.Src).
+	edges, err := r.graph.EdgesTo(ctx, ns, nodeID, []string{core.EdgeDerivedFrom})
 	if err != nil {
 		return nil
 	}
 
 	for _, e := range edges {
-		if err := r.cascadeWalk(ctx, ns, e.Dst, fmt.Sprintf("cascade from %s: %s", nodeID, reason), at, maxDepth, depth+1, visited, result); err != nil {
+		if err := r.cascadeWalk(ctx, ns, e.Src, fmt.Sprintf("cascade from %s: %s", nodeID, reason), at, maxDepth, depth+1, visited, result); err != nil {
 			return err
 		}
 	}

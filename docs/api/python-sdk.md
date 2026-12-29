@@ -85,19 +85,25 @@ results = ns.retrieve(
 )
 
 # With custom score weights
+from contextdb import ScoreParams
+
 results = ns.retrieve(
     text="routing patterns",
     top_k=5,
-    score_params={
-        "similarity_weight": 0.6,
-        "confidence_weight": 0.2,
-        "recency_weight": 0.1,
-        "utility_weight": 0.1,
-    },
+    score_params=ScoreParams(
+        similarity_weight=0.6,
+        confidence_weight=0.2,
+        recency_weight=0.1,
+        utility_weight=0.1,
+    ),
 )
 
 for r in results:
-    print(f"{r.score:.2f} {r.node.properties['text']}")
+    print(f"{r.score:.2f} {r.properties.get('text')}")
+
+# Token-budgeted retrieval envelope
+envelope = ns.retrieve_budgeted(text="routing patterns", max_tokens=200)
+print(envelope.tokens_used, envelope.omitted_count)
 
 # Retract one source's support without removing other corroboration.
 ns.retract_source_assertion("<node-uuid>", "ledger", reason="corrected")
@@ -107,12 +113,16 @@ ns.retract_source_assertion("<node-uuid>", "ledger", reason="corrected")
 
 | Field | Type | Description |
 |:------|:-----|:------------|
-| `node` | `Node` | Full node with labels, properties, metadata |
+| `id` | `str` | Node UUID |
+| `namespace` | `str` | Namespace name |
+| `labels` | `list[str]` | Node labels |
+| `properties` | `dict[str, Any]` | Node properties (including `text` and `source_id`) |
 | `score` | `float` | Composite score [0, 1] |
 | `similarity_score` | `float` | Vector similarity component |
 | `confidence_score` | `float` | Confidence component |
 | `recency_score` | `float` | Recency component |
 | `utility_score` | `float` | Utility component |
+| `score_breakdown` | `ScoreBreakdown` | Weighted component contributions |
 | `retrieval_source` | `str` | "vector", "graph", or "fused" |
 
 ## Ingest text
@@ -169,15 +179,8 @@ db.stats()  # server statistics dict
 
 ## Authentication
 
-Pass a Bearer token via the `Authorization` header by subclassing or configuring the underlying `httpx` client:
+Pass a Bearer token directly via the `token` parameter:
 
 ```python
-import httpx
-
-client = httpx.Client(
-    base_url="http://localhost:7701",
-    headers={"Authorization": "Bearer acme-corp:write:sk-secret"},
-)
-db = ContextDB.__new__(ContextDB)
-db._client = client
+db = ContextDB("http://localhost:7701", token="acme-corp:write:sk-secret")
 ```

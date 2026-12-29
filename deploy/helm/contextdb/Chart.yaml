@@ -1,6 +1,6 @@
 apiVersion: v2
 name: contextdb
-description: A temporal graph-vector database
+description: A bitemporal epistemic graph-vector database
 type: application
-version: 0.123.0
-appVersion: "0.123.0"
+version: 1.0.0
+appVersion: "1.0.0"

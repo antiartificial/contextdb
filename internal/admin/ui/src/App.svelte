@@ -155,7 +155,9 @@
     factors: { factor: string; node_contribution: number; other_contribution: number; delta: number }[]
   }
 
-  let activeTab = 'ranking'
+  let activeTab = 'metrics'
+  let authToken = ''
+  let authStatus = ''
   let metrics: Metrics | null = null
   let metricsError = ''
   let ranking: RankingEval | null = null
@@ -183,8 +185,39 @@
   let compareQuery = ''
   let compareOutput = 'Select two search results or paste node IDs to compare ranking factors.'
   let compareSummary = ''
+  let feedbackMessage = ''
+  let opsNamespace = 'default'
+  let opsMessage = ''
+  let reviewItems: Record<string, unknown>[] = []
+  let acqCandidates: Record<string, unknown>[] = []
+  let pendingWrites: Record<string, unknown>[] = []
+  let timeTravelAsOf = new Date().toISOString().slice(0, 19) + 'Z'
+  let timeTravelOutput = ''
 
-  const tabs = ['ranking', 'metrics', 'debugger', 'compare'] as const
+  const tabs = ['metrics', 'operations', 'debugger', 'compare', 'ranking'] as const
+
+  function adminFetch(input: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers)
+    if (authToken.trim()) {
+      headers.set('Authorization', `Bearer ${authToken.trim()}`)
+    }
+    return fetch(input, { ...init, headers })
+  }
+
+  function saveAuthToken() {
+    try {
+      if (authToken.trim()) {
+        window.sessionStorage.setItem('contextdb_admin_token', authToken.trim())
+        authStatus = 'Token saved for this browser session.'
+      } else {
+        window.sessionStorage.removeItem('contextdb_admin_token')
+        authStatus = 'Token cleared.'
+      }
+    } catch {
+      authStatus = 'Session storage unavailable; token kept in memory.'
+    }
+    refreshMetrics()
+  }
   const percent = (value = 0) => `${Math.round(value * 1000) / 10}%`
   const ms = (value = 0) => `${value.toFixed(2)} ms`
   const score = (value = 0) => value.toFixed(3)
@@ -212,7 +245,7 @@
 
   async function refreshMetrics() {
     try {
-      const response = await fetch('/admin/api/metrics')
+      const response = await adminFetch('/admin/api/metrics')
       const text = await response.text()
       if (!response.ok) throw new Error(text || response.statusText)
       metrics = JSON.parse(text)
@@ -226,7 +259,7 @@
     rankingError = 'Running ranking evaluation...'
     try {
       const params = new URLSearchParams({ top_k: rankingTopK.trim() || '5' })
-      const response = await fetch(`/admin/api/ranking-eval?${params}`)
+      const response = await adminFetch(`/admin/api/ranking-eval?${params}`)
       const text = await response.text()
       if (!response.ok) throw new Error(text || response.statusText)
       ranking = JSON.parse(text)
@@ -267,7 +300,7 @@
         q: searchQuery.trim(),
         limit: searchLimit.trim(),
       })
-      const response = await fetch(`/admin/api/search?${params}`)
+      const response = await adminFetch(`/admin/api/search?${params}`)
       const text = await response.text()
       if (!response.ok) throw new Error(text || response.statusText)
       const data = JSON.parse(text)
@@ -334,7 +367,7 @@
     try {
       const params = new URLSearchParams({ ns: debugNamespace.trim(), id: debugID.trim() })
       if (debugEvaluationID) params.set('evaluation_id', debugEvaluationID)
-      const response = await fetch(`/admin/api/belief?${params}`)
+      const response = await adminFetch(`/admin/api/belief?${params}`)
       const text = await response.text()
       if (!response.ok) {
         if (response.status === 404) throw new Error(`Node ${debugID.trim()} is no longer available in namespace ${debugNamespace.trim()}.`)
@@ -364,7 +397,7 @@
     compareOutput = 'Comparing...'
     compareSummary = ''
     try {
-      const response = await fetch('/admin/api/explain-rank', {
+      const response = await adminFetch('/admin/api/explain-rank', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -385,17 +418,121 @@
     }
   }
 
+  async function sendClaimFeedback(action: 'validate' | 'refute' | 'useful' | 'stale') {
+    if (!debugNamespace.trim() || !debugID.trim()) return
+    feedbackMessage = `Applying ${action}...`
+    try {
+      const response = await adminFetch('/admin/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          namespace: debugNamespace.trim(),
+          node_id: debugID.trim(),
+          action,
+          reason: action === 'refute' || action === 'stale' ? 'operator admin action' : '',
+          quality: action === 'useful' ? 4 : 0,
+        }),
+      })
+      const text = await response.text()
+      if (!response.ok) throw new Error(text || response.statusText)
+      feedbackMessage = `Applied ${action}.`
+      await inspectNode()
+    } catch (error) {
+      feedbackMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function refreshOperations() {
+    opsMessage = 'Loading operations...'
+    try {
+      const ns = encodeURIComponent(opsNamespace.trim() || 'default')
+      const [qResp, cResp, pResp] = await Promise.all([
+        adminFetch(`/admin/api/review/queue?ns=${ns}`),
+        adminFetch(`/admin/api/acquisition/candidates?ns=${ns}`),
+        adminFetch(`/admin/api/recovery/pending?ns=${ns}`),
+      ])
+      if (!qResp.ok) throw new Error(await qResp.text())
+      if (!cResp.ok) throw new Error(await cResp.text())
+      if (!pResp.ok) throw new Error(await pResp.text())
+      reviewItems = (await qResp.json()).items || []
+      acqCandidates = (await cResp.json()).candidates || []
+      pendingWrites = (await pResp.json()).pending || []
+      opsMessage = `Loaded ${reviewItems.length} review items, ${acqCandidates.length} candidates, ${pendingWrites.length} pending writes.`
+    } catch (error) {
+      opsMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function resolveReviewItem(reviewId: string, status: 'resolved' | 'snoozed') {
+    try {
+      const resp = await adminFetch('/admin/api/review/decisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ namespace: opsNamespace.trim() || 'default', review_id: reviewId, status, note: 'admin dashboard' }),
+      })
+      if (!resp.ok) throw new Error(await resp.text())
+      await refreshOperations()
+    } catch (error) {
+      opsMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function decideCandidate(candidateId: string, action: 'approve' | 'reject') {
+    try {
+      const resp = await adminFetch(`/admin/api/acquisition/candidates/${encodeURIComponent(candidateId)}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ namespace: opsNamespace.trim() || 'default', actor: 'admin-ui', note: action }),
+      })
+      if (!resp.ok) throw new Error(await resp.text())
+      await refreshOperations()
+    } catch (error) {
+      opsMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function reconcileRecovery() {
+    try {
+      const resp = await adminFetch('/admin/api/recovery/reconcile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ namespace: opsNamespace.trim() || 'default' }),
+      })
+      if (!resp.ok) throw new Error(await resp.text())
+      await refreshOperations()
+    } catch (error) {
+      opsMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function runTimeTravel() {
+    timeTravelOutput = 'Querying...'
+    try {
+      const params = new URLSearchParams({ ns: opsNamespace.trim() || 'default', asof: timeTravelAsOf.trim() })
+      const resp = await adminFetch(`/admin/api/timetravel?${params}`)
+      const text = await resp.text()
+      if (!resp.ok) throw new Error(text || resp.statusText)
+      timeTravelOutput = JSON.stringify(JSON.parse(text), null, 2)
+    } catch (error) {
+      timeTravelOutput = String(error instanceof Error ? error.message : error)
+    }
+  }
+
   onMount(() => {
+    try {
+      authToken = window.sessionStorage.getItem('contextdb_admin_token') || ''
+    } catch {
+      authToken = ''
+    }
     baselines = readRankingBaselines(window.localStorage)
     if (baselines[0]) {
       baseline = baselines[0].report
       baselineName = baselines[0].name
       selectedBaselineID = baselines[0].id
     }
+    refreshMetrics()
   })
 
-  refreshMetrics()
-  runRankingEval()
   const interval = window.setInterval(refreshMetrics, 5000)
 </script>
 
@@ -405,7 +542,15 @@
   <header class="topbar">
     <div>
       <h1>contextdb admin</h1>
-      <p>Ranking evaluation, metrics, debugger search, and belief evidence for local contextdb observability.</p>
+      <p>Operator dashboard for metrics, review queues, acquisition approvals, recovery, and belief inspection.</p>
+    </div>
+    <div class="auth-bar">
+      <label>
+        Bearer Token
+        <input type="password" bind:value={authToken} placeholder="tenant:admin:secret" autocomplete="off" />
+      </label>
+      <button type="button" class="ghost" on:click={saveAuthToken}>Apply</button>
+      {#if authStatus}<small>{authStatus}</small>{/if}
     </div>
     <div class="health">
       <span>Health</span>
@@ -416,8 +561,8 @@
 
   <nav class="tabs" aria-label="Admin workspace">
     {#each tabs as tab}
-      <button type="button" class:active={activeTab === tab} on:click={() => (activeTab = tab)}>
-        {tab === 'ranking' ? 'Ranking Evaluation' : tab === 'metrics' ? 'Metrics' : tab === 'debugger' ? 'Belief Debugger' : 'Explain Rank'}
+      <button type="button" class:active={activeTab === tab} on:click={() => { activeTab = tab; if (tab === 'operations') refreshOperations(); }}>
+        {tab === 'ranking' ? 'Ranking Evaluation' : tab === 'metrics' ? 'Metrics' : tab === 'operations' ? 'Operations' : tab === 'debugger' ? 'Belief Debugger' : 'Explain Rank'}
       </button>
     {/each}
   </nav>
@@ -599,6 +744,81 @@
     </section>
   {/if}
 
+  {#if activeTab === 'operations'}
+    <section class="operations" aria-labelledby="ops-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="ops-heading">Operator Workflows</h2>
+          <p>Review queue decisions, acquisition candidate approvals, recovery reconciliation, and time travel.</p>
+        </div>
+        <div class="search-row">
+          <label>Namespace<input bind:value={opsNamespace} autocomplete="off" /></label>
+          <button type="button" on:click={refreshOperations}>Refresh</button>
+        </div>
+      </div>
+      {#if opsMessage}<p class="muted">{opsMessage}</p>{/if}
+
+      <div class="ranking-grid">
+        <section class="panel">
+          <h3>Review Queue ({reviewItems.length})</h3>
+          {#if reviewItems.length === 0}
+            <p class="muted">No open review items.</p>
+          {:else}
+            {#each reviewItems as item}
+              <article class="result">
+                <div><strong>{item.type} · {item.review_id}</strong><span>priority {Number(item.priority || 0).toFixed(2)} · {item.reason || item.suggested || ''}</span></div>
+                <div class="result-actions">
+                  <button type="button" class="ghost" on:click={() => resolveReviewItem(String(item.review_id), 'resolved')}>Resolve</button>
+                  <button type="button" class="ghost" on:click={() => resolveReviewItem(String(item.review_id), 'snoozed')}>Snooze</button>
+                </div>
+              </article>
+            {/each}
+          {/if}
+        </section>
+
+        <section class="panel">
+          <h3>Acquisition Candidates ({acqCandidates.length})</h3>
+          {#if acqCandidates.length === 0}
+            <p class="muted">No pending acquisition candidates.</p>
+          {:else}
+            {#each acqCandidates as cand}
+              <article class="result">
+                <div><strong>{cand.content || cand.candidate_id}</strong><span>source {cand.source_id || 'unknown'}</span></div>
+                <div class="result-actions">
+                  <button type="button" class="ghost" on:click={() => decideCandidate(String(cand.candidate_id), 'approve')}>Approve</button>
+                  <button type="button" class="ghost" on:click={() => decideCandidate(String(cand.candidate_id), 'reject')}>Reject</button>
+                </div>
+              </article>
+            {/each}
+          {/if}
+        </section>
+      </div>
+
+      <div class="ranking-grid">
+        <section class="panel">
+          <div class="panel-title">
+            <h3>Recovery Backlog ({pendingWrites.length})</h3>
+            <button type="button" class="ghost" on:click={reconcileRecovery}>Reconcile</button>
+          </div>
+          {#if pendingWrites.length === 0}
+            <p class="muted">No pending recovery write intents.</p>
+          {:else}
+            <pre>{JSON.stringify(pendingWrites, null, 2)}</pre>
+          {/if}
+        </section>
+
+        <section class="panel">
+          <h3>Time Travel Snapshot</h3>
+          <div class="search-row">
+            <label>As Of (RFC3339)<input bind:value={timeTravelAsOf} autocomplete="off" /></label>
+            <button type="button" on:click={runTimeTravel}>Query</button>
+          </div>
+          {#if timeTravelOutput}<pre>{timeTravelOutput}</pre>{/if}
+        </section>
+      </div>
+    </section>
+  {/if}
+
   {#if activeTab === 'debugger'}
     <section class="debugger" aria-labelledby="debugger-heading">
       <div class="section-heading">
@@ -643,6 +863,15 @@
                 <span>Confidence</span>
                 <strong>{score(debugAudit.Node?.Confidence || 0)}</strong>
                 <small>v{debugAudit.Node?.Version || 0}</small>
+                {#if !debugEvaluationID}
+                  <div class="result-actions">
+                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('validate')}>Validate</button>
+                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('refute')}>Refute</button>
+                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('useful')}>Useful</button>
+                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('stale')}>Stale</button>
+                  </div>
+                {/if}
+                {#if feedbackMessage}<small>{feedbackMessage}</small>{/if}
               </div>
             </section>
 
@@ -792,8 +1021,8 @@
 
   <section class="links" aria-labelledby="links-heading">
     <h2 id="links-heading">Quick Links</h2>
-    <a href="/v1/ping">Health Check</a>
-    <a href="/v1/stats">API Stats</a>
+    <a href="/healthz">Liveness (/healthz)</a>
+    <a href="/readyz">Readiness (/readyz)</a>
     <a href="/metrics">Prometheus Metrics</a>
     <a href="/debug/pprof/">Profiling</a>
     <a href="/debug/vars">expvar</a>

@@ -117,12 +117,15 @@ func (s *Source) setDomainCreds(m map[string]BetaParams) {
 // The Beta distribution variance is BetaVar = (Alpha * Beta) / ((Alpha + Beta)^2 * (Alpha + Beta + 1))
 // which provides uncertainty quantification (lower variance = more certainty).
 func (s Source) EffectiveCredibility() float64 {
+	// Distrust labels take precedence over trust labels regardless of slice order.
 	for _, l := range s.Labels {
-		switch l {
-		case "moderator", "admin":
-			return 1.0
-		case "flagged", "troll":
+		if l == "flagged" || l == "troll" {
 			return 0.05
+		}
+	}
+	for _, l := range s.Labels {
+		if l == "moderator" || l == "admin" {
+			return 1.0
 		}
 	}
 	// Compute mean of Beta distribution

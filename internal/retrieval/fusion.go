@@ -420,8 +420,24 @@ func (e *Engine) fuse(
 			ids = append(ids, item.ID)
 		}
 		addRanks(ids)
+		activePaths := 0
+		if len(vectorResults) > 0 {
+			activePaths++
+		}
+		if len(lexicalResults) > 0 {
+			activePaths++
+		}
+		if len(graphResults) > 0 {
+			activePaths++
+		}
+		if len(sessionResults) > 0 {
+			activePaths++
+		}
+		if activePaths == 0 {
+			activePaths = 1
+		}
 		for _, c := range seen {
-			c.similarity = c.rrf / (4.0 / 61.0)
+			c.similarity = c.rrf / (float64(activePaths) / 61.0)
 		}
 	}
 

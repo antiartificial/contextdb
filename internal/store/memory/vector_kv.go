@@ -17,14 +17,18 @@ import (
 type VectorIndex struct {
 	mu      sync.RWMutex
 	entries map[uuid.UUID]core.VectorEntry
-	// nodeMap caches the latest node per nodeID for score assembly
-	nodes map[uuid.UUID]core.Node
+	// nodes caches the latest node per (namespace, nodeID) for score assembly
+	nodes map[string]core.Node
+}
+
+func vectorNodeKey(ns string, id uuid.UUID) string {
+	return ns + "\x00" + id.String()
 }
 
 func NewVectorIndex() *VectorIndex {
 	return &VectorIndex{
 		entries: make(map[uuid.UUID]core.VectorEntry),
-		nodes:   make(map[uuid.UUID]core.Node),
+		nodes:   make(map[string]core.Node),
 	}
 }
 
@@ -32,7 +36,7 @@ func NewVectorIndex() *VectorIndex {
 // In a real backend the graph store and vector index share a database.
 func (v *VectorIndex) RegisterNode(n core.Node) {
 	v.mu.Lock()
-	v.nodes[n.ID] = n
+	v.nodes[vectorNodeKey(n.Namespace, n.ID)] = n
 	v.mu.Unlock()
 }
 
@@ -53,8 +57,40 @@ func (v *VectorIndex) Index(_ context.Context, entry core.VectorEntry) error {
 func (v *VectorIndex) Delete(_ context.Context, ns string, id uuid.UUID) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	delete(v.entries, id)
+	if entry, ok := v.entries[id]; ok && (ns == "" || entry.Namespace == ns) {
+		delete(v.entries, id)
+	}
 	return nil
+}
+
+// DeleteByNodeID removes all vector entries associated with nodeID in ns.
+func (v *VectorIndex) DeleteByNodeID(_ context.Context, ns string, nodeID uuid.UUID) (int, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	deleted := 0
+	for id, entry := range v.entries {
+		if entry.Namespace == ns && entry.NodeID != nil && *entry.NodeID == nodeID {
+			delete(v.entries, id)
+			deleted++
+		}
+	}
+	delete(v.nodes, vectorNodeKey(ns, nodeID))
+	return deleted, nil
+}
+
+// ExportVectors returns the latest vector for each node in ns.
+func (v *VectorIndex) ExportVectors(_ context.Context, ns string) (map[uuid.UUID][]float32, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make(map[uuid.UUID][]float32)
+	for _, entry := range v.entries {
+		if entry.Namespace == ns && entry.NodeID != nil && len(entry.Vector) > 0 {
+			cp := make([]float32, len(entry.Vector))
+			copy(cp, entry.Vector)
+			out[*entry.NodeID] = cp
+		}
+	}
+	return out, nil
 }
 
 type scoredEntry struct {
@@ -101,7 +137,7 @@ func (v *VectorIndex) Search(_ context.Context, q store.VectorQuery) ([]core.Sco
 
 		var node core.Node
 		if c.entry.NodeID != nil {
-			n, ok := v.nodes[*c.entry.NodeID]
+			n, ok := v.nodes[vectorNodeKey(c.entry.Namespace, *c.entry.NodeID)]
 			if !ok {
 				continue
 			}

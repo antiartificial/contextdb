@@ -2,7 +2,7 @@ package buildinfo
 
 const (
 	// Version is the current contextdb release version.
-	Version = "0.123.0"
+	Version = "1.0.0"
 )
 
 type Feature struct {
@@ -34,12 +34,12 @@ func Current(migrations []Migration) Info {
 		Version:          Version,
 		APIVersion:       "v1",
 		DocsVersion:      Version,
-		Compatibility:    "non-breaking pre-1.0 minor release",
+		Compatibility:    "v1.0.0 stable semantic versioning",
 		LatestMigration:  latestMigration(migrations),
 		Features:         Features(),
 		Migrations:       migrations,
 		RecommendedDocs:  "/contextdb/",
-		ReleaseNotesPath: "/contextdb/releases/v0.123.0",
+		ReleaseNotesPath: "/contextdb/releases/v" + Version,
 	}
 }
 
@@ -50,7 +50,7 @@ func Features() []Feature {
 		{Name: "grpc-api", Status: "stable", Since: "v0.1.0", Description: "JSON-over-gRPC API for public operations and remote store access."},
 		{Name: "graphql-api", Status: "stable", Since: "v0.3.0", Description: "GraphQL search, feedback, narrative, knowledge gap, and introspection queries."},
 		{Name: "embedded-badger", Status: "stable", Since: "v0.3.0", Description: "Persistent embedded graph, KV, event, and vector storage backed by Badger."},
-		{Name: "postgres-standard-mode", Status: "beta", Since: "v0.1.0", Description: "Postgres-backed standard mode with schema migrations and vector retrieval."},
+		{Name: "postgres-standard-mode", Status: "stable", Since: "v0.1.0", Description: "Postgres-backed standard mode with schema migrations, pgvector search, and bitemporal retrieval."},
 		{Name: "feedback-epistemics", Status: "stable", Since: "v0.2.0", Description: "Validate, refute, useful, and stale feedback updates node versions, utility, SM-2 metadata, and source credibility."},
 		{Name: "narrative-and-gaps", Status: "stable", Since: "v0.3.0", Description: "Narrative explanations and knowledge gap detection for inspectable retrieval."},
 		{Name: "feature-introspection", Status: "stable", Since: "v0.4.0", Description: "REST and GraphQL version, feature, and migration discovery endpoints."},

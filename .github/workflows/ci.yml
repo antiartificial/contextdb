@@ -2,9 +2,13 @@ name: ci
 
 on:
   push:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main]
   pull_request:
     branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -19,7 +23,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.25"
-          cache: false
+          cache: true
 
       - uses: actions/setup-node@v6
         with:
@@ -29,17 +33,19 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Build embedded admin UI
-        run: npm run admin:build
+      - name: Build embedded admin UI and test UI helpers
+        run: |
+          npm run admin:build
+          npm test
 
-      - name: Download modules
-        run: go mod download
+      - name: Build VitePress documentation
+        run: npm run docs:build
 
       - name: Vet
         run: go vet ./...
 
-      - name: Test
-        run: go test ./...
+      - name: Unit tests
+        run: go test -count=1 ./...
 
       - name: Verify public schema catalog
         run: |
@@ -48,10 +54,57 @@ jobs:
             --report
           cat schema-catalog-annotations.txt
 
-      - name: Test with coverage (optional)
-        run: |
-          go test ./... 2>/dev/null || go test ./...
+      - name: Vulnerability scan (advisory)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
         continue-on-error: true
+
+  sdks:
+    name: sdks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test Python SDK
+        working-directory: sdk/python
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          pytest -v tests/test_client.py
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+
+      - name: Build and test TypeScript SDK (ESM)
+        working-directory: sdk/typescript
+        run: |
+          npm ci
+          npm test
+
+  helm:
+    name: helm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+
+      - name: Lint and template Helm chart
+        run: |
+          helm lint deploy/helm/contextdb
+          helm template contextdb deploy/helm/contextdb > /dev/null
+          helm template contextdb deploy/helm/contextdb \
+            --set config.mode=standard \
+            --set persistence.enabled=false \
+            --set replicaCount=2 \
+            --set postgres.enabled=true \
+            --set postgres.dsn="postgres://user:pass@pg:5432/contextdb?sslmode=require" > /dev/null
 
   build:
     name: build
@@ -63,7 +116,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.25"
-          cache: false
+          cache: true
 
       - uses: actions/setup-node@v6
         with:
@@ -98,13 +151,13 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.25"
-          cache: false
+          cache: true
 
-      - name: Race-sensitive packages
-        run: go test -race -count=1 ./internal/federation ./internal/retrieval ./pkg/client
+      - name: Full race suite
+        run: go test -race -count=1 ./internal/... ./pkg/... ./cmd/... ./bench/...
 
       - name: Concurrent soak lane
-        run: go test -count=1 ./pkg/client -run TestNamespace_ConcurrentWriteRetrieveSoak
+        run: go test -race -count=1 ./pkg/client -run TestNamespace_ConcurrentWriteRetrieveSoak
 
   postgres-integration:
     name: postgres integration
@@ -130,27 +183,34 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.25"
-          cache: false
+          cache: true
 
-      - name: Docker-backed Postgres integration
+      - name: Docker-backed Postgres integration suite
         env:
           CONTEXTDB_TEST_POSTGRES_DSN: postgres://contextdb:contextdb@localhost:5432/contextdb?sslmode=disable
-        run: go test -tags integration -count=1 ./pkg/client -run 'TestPostgres(StandardModeWriteRetrieveSmoke|HistoricalLexicalAndSourceLifecycle|RepeatedEdgeEditsPreserveHistoricalWalks|ConcurrentSourceRetractionsAcrossConnections|ConcurrentCorroborationPreservesBothSources)'
+        run: |
+          go test -race -tags integration -count=1 ./internal/store/postgres ./pkg/client
+          go test -race -count=1 ./bench -run TestV1SourcedEvalSuite
 
   docker:
     name: docker
     runs-on: ubuntu-latest
-    needs: [build, durability, postgres-integration]
+    needs: [build, durability, postgres-integration, sdks, helm]
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v5
 
+      - name: Set up QEMU
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -164,6 +224,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=ref,event=branch
+            type=semver,pattern={{version}}
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
@@ -171,7 +232,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          platforms: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -180,7 +242,7 @@ jobs:
   release-health:
     name: release health
     runs-on: ubuntu-latest
-    needs: [test, build, durability, postgres-integration, docker]
+    needs: [test, sdks, helm, build, durability, postgres-integration, docker]
     if: always()
     steps:
       - uses: actions/checkout@v5
@@ -188,6 +250,8 @@ jobs:
       - name: Generate release health artifact
         env:
           TEST_RESULT: ${{ needs.test.result }}
+          SDKS_RESULT: ${{ needs.sdks.result }}
+          HELM_RESULT: ${{ needs.helm.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           DURABILITY_RESULT: ${{ needs.durability.result }}
           POSTGRES_RESULT: ${{ needs.postgres-integration.result }}
@@ -195,9 +259,11 @@ jobs:
         run: |
           mkdir -p release-health
           overall="passed"
-          if [ "$TEST_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ] || [ "$DURABILITY_RESULT" != "success" ] || [ "$POSTGRES_RESULT" != "success" ] || [ "$DOCKER_RESULT" != "success" ]; then
-            overall="failed"
-          fi
+          for res in "$TEST_RESULT" "$SDKS_RESULT" "$HELM_RESULT" "$BUILD_RESULT" "$DURABILITY_RESULT" "$POSTGRES_RESULT" "$DOCKER_RESULT"; do
+            if [ "$res" != "success" ]; then
+              overall="failed"
+            fi
+          done
           cat > release-health/release-health.json <<JSON
           {
             "schema_version": 1,
@@ -211,6 +277,8 @@ jobs:
             "generated_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "gates": {
               "test": "$TEST_RESULT",
+              "sdks": "$SDKS_RESULT",
+              "helm": "$HELM_RESULT",
               "build": "$BUILD_RESULT",
               "durability": "$DURABILITY_RESULT",
               "postgres_integration": "$POSTGRES_RESULT",
@@ -219,7 +287,7 @@ jobs:
           }
           JSON
           cat > release-health/release-health-row.md <<MD
-          | \`$GITHUB_REF_NAME\` | $overall | test: $TEST_RESULT | build: $BUILD_RESULT | durability: $DURABILITY_RESULT | postgres: $POSTGRES_RESULT | docker: $DOCKER_RESULT | [run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) |
+          | \`$GITHUB_REF_NAME\` | $overall | test: $TEST_RESULT | sdks: $SDKS_RESULT | helm: $HELM_RESULT | build: $BUILD_RESULT | durability: $DURABILITY_RESULT | postgres: $POSTGRES_RESULT | docker: $DOCKER_RESULT | [run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) |
           MD
 
       - name: Upload release health artifact

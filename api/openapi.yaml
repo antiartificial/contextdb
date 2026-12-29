@@ -1,0 +1,299 @@
+openapi: 3.1.0
+info:
+  title: contextdb REST API
+  version: "1.0.0"
+  description: Bitemporal epistemic graph-vector database REST API.
+  license:
+    name: MIT
+servers:
+  - url: http://127.0.0.1:7701
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Configured `tenant:role:secret` token when CONTEXTDB_AUTH_TOKENS is set.
+  schemas:
+    WriteRequest:
+      type: object
+      properties:
+        mode: { type: string, enum: [general, belief_system, agent_memory, procedural] }
+        content: { type: string }
+        source_id: { type: string }
+        labels: { type: array, items: { type: string } }
+        properties: { type: object, additionalProperties: { type: string } }
+        vector: { type: array, items: { type: number, format: float } }
+        model_id: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        valid_from: { type: string, format: date-time }
+        mem_type: { type: string, enum: [episodic, semantic, procedural, working, general] }
+        dedup: { type: boolean }
+        skip_dedup: { type: boolean }
+    WriteResponse:
+      type: object
+      required: [node_id, admitted]
+      properties:
+        node_id: { type: string, format: uuid }
+        admitted: { type: boolean }
+        reason: { type: string }
+        conflict_ids: { type: array, items: { type: string, format: uuid } }
+    ScoreParams:
+      type: object
+      properties:
+        similarity_weight: { type: number }
+        confidence_weight: { type: number }
+        recency_weight: { type: number }
+        utility_weight: { type: number }
+        decay_alpha: { type: number }
+    RetrieveRequest:
+      type: object
+      properties:
+        vector: { type: array, items: { type: number, format: float } }
+        vectors: { type: array, items: { type: array, items: { type: number, format: float } } }
+        text: { type: string }
+        seed_ids: { type: array, items: { type: string, format: uuid } }
+        top_k: { type: integer, minimum: 1, default: 10 }
+        candidate_k: { type: integer }
+        rerank_k: { type: integer }
+        labels: { type: array, items: { type: string } }
+        score_params: { $ref: "#/components/schemas/ScoreParams" }
+        as_of: { type: string, format: date-time }
+        valid_at: { type: string, format: date-time }
+        known_at: { type: string, format: date-time }
+        include_source_ids: { type: array, items: { type: string } }
+        exclude_source_ids: { type: array, items: { type: string } }
+        max_tokens: { type: integer, minimum: 0 }
+    ScoredNode:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        namespace: { type: string }
+        labels: { type: array, items: { type: string } }
+        properties: { type: object, additionalProperties: true }
+        score: { type: number }
+        similarity_score: { type: number }
+        confidence_score: { type: number }
+        recency_score: { type: number }
+        utility_score: { type: number }
+        score_breakdown:
+          type: object
+          properties:
+            similarity: { type: number }
+            confidence: { type: number }
+            recency: { type: number }
+            utility: { type: number }
+        retrieval_source: { type: string }
+    RetrieveResponse:
+      type: object
+      required: [results]
+      properties:
+        results: { type: array, items: { $ref: "#/components/schemas/ScoredNode" } }
+        token_budget: { type: integer }
+        tokens_used: { type: integer }
+        counting_method: { type: string }
+        omitted_count: { type: integer }
+        truncated: { type: boolean }
+paths:
+  /v1/ping:
+    get:
+      summary: Ping REST server
+      responses:
+        "200": { description: OK }
+  /v1/stats:
+    get:
+      summary: Runtime database statistics
+      responses:
+        "200": { description: OK }
+  /v1/backends:
+    get:
+      summary: Storage backend metadata
+      responses:
+        "200": { description: OK }
+  /v1/version:
+    get:
+      summary: Build version, features, and schema migrations
+      responses:
+        "200": { description: OK }
+  /v1/features:
+    get:
+      summary: Advertised feature matrix
+      responses:
+        "200": { description: OK }
+  /v1/migrations:
+    get:
+      summary: Schema migration metadata
+      responses:
+        "200": { description: OK }
+  /v1/namespaces/{ns}/write:
+    post:
+      summary: Admit and persist a claim node
+      parameters:
+        - name: ns
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WriteRequest" }
+      responses:
+        "200":
+          description: Write result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+  /v1/namespaces/{ns}/retrieve:
+    post:
+      summary: Hybrid bitemporal retrieval with optional token budget
+      parameters:
+        - name: ns
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetrieveRequest" }
+      responses:
+        "200":
+          description: Ranked results
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetrieveResponse" }
+  /v1/namespaces/{ns}/query:
+    post:
+      summary: Execute a Pipe or CQL query string
+      parameters:
+        - name: ns
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Filtered query results }
+  /v1/namespaces/{ns}/belief-diff:
+    get:
+      summary: Compute belief conflicts across active claims
+      parameters:
+        - name: ns
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Belief diff report }
+  /v1/namespaces/{ns}/gdpr/erase:
+    post:
+      summary: Scrub and retract matching nodes and vectors (admin)
+      parameters:
+        - name: ns
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Erasure report }
+  /v1/namespaces/{ns}/nodes/{id}:
+    get:
+      summary: Fetch current node version by UUID
+      parameters:
+        - name: ns
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Node JSON }
+  /v1/namespaces/{ns}/nodes/{id}/validate:
+    post:
+      summary: Validate a claim and increase source credibility
+      responses:
+        "200": { description: Feedback result }
+  /v1/namespaces/{ns}/nodes/{id}/refute:
+    post:
+      summary: Refute a claim and decrease source credibility
+      responses:
+        "200": { description: Feedback result }
+  /v1/namespaces/{ns}/nodes/{id}/useful:
+    post:
+      summary: Record SM-2 useful signal on a node
+      responses:
+        "200": { description: Feedback result }
+  /v1/namespaces/{ns}/nodes/{id}/stale:
+    post:
+      summary: Mark a node stale
+      responses:
+        "200": { description: Feedback result }
+  /v1/namespaces/{ns}/nodes/{id}/retract-source:
+    post:
+      summary: Retract one source's assertion while keeping independent corroboration
+      responses:
+        "204": { description: Retracted }
+  /v1/namespaces/{ns}/nodes/{id}/narrative:
+    get:
+      summary: Return narrative provenance and grounding report
+      responses:
+        "200": { description: Narrative report }
+  /v1/namespaces/{ns}/rank/explain:
+    post:
+      summary: Compare ranking factors between two nodes
+      responses:
+        "200": { description: Rank explanation }
+  /v1/namespaces/{ns}/gaps:
+    post:
+      summary: Detect sparse knowledge gaps
+      responses:
+        "200": { description: Gap report }
+  /v1/namespaces/{ns}/acquisition/plan:
+    post:
+      summary: Plan prioritized knowledge acquisition tasks
+      responses:
+        "200": { description: Acquisition plan }
+  /v1/namespaces/{ns}/acquisition/execute:
+    post:
+      summary: Preview or execute acquisition connectors (admin)
+      responses:
+        "200": { description: Acquisition execution plan }
+  /v1/namespaces/{ns}/acquisition/review/candidates:
+    get:
+      summary: List staged acquisition review candidates (admin)
+      responses:
+        "200": { description: Candidate list }
+  /v1/namespaces/{ns}/review/queue:
+    get:
+      summary: List derived operator review tasks
+      responses:
+        "200": { description: Review queue }
+  /v1/namespaces/{ns}/review/decisions:
+    get:
+      summary: List persisted review decisions
+      responses:
+        "200": { description: Review decisions }
+    post:
+      summary: Record a review decision
+      responses:
+        "200": { description: Recorded decision }
+  /v1/namespaces/{ns}/review/worker/cycle:
+    post:
+      summary: Run one review worker cycle (admin)
+      responses:
+        "200": { description: Worker cycle summary }
+  /v1/namespaces/{ns}/recovery/pending:
+    get:
+      summary: List pending write recovery intents (admin)
+      responses:
+        "200": { description: Pending writes }
+  /v1/namespaces/{ns}/recovery/reconcile:
+    post:
+      summary: Reconcile pending write recovery intents (admin)
+      responses:
+        "200": { description: Reconciled }
+  /graphql:
+    post:
+      summary: Execute a GraphQL query or mutation
+      responses:
+        "200": { description: GraphQL response }

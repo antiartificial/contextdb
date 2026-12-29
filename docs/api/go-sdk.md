@@ -33,21 +33,14 @@ db, err := client.Open(client.Options{
 
 // Remote (gRPC to contextdb server)
 db, err := client.Open(client.Options{
-    Mode: client.ModeRemote,
-    Addr: "localhost:7700",
+    Mode:      client.ModeRemote,
+    Addr:      "127.0.0.1:7700",
+    AuthToken: os.Getenv("CONTEXTDB_TOKEN"),
 })
 
-// Scaled (Qdrant + Redis + Postgres)
+// With auto-embedding (re-exported via pkg/advanced)
 db, err := client.Open(client.Options{
-    Mode:       client.ModeScaled,
-    DSN:        "postgres://user:pass@localhost:5432/contextdb?sslmode=disable",
-    QdrantAddr: "localhost:6334",
-    RedisAddr:  "localhost:6379",
-})
-
-// With auto-embedding
-db, err := client.Open(client.Options{
-    Embedder:   embedding.NewOpenAI("https://api.openai.com/v1", apiKey, "text-embedding-3-small", 1536),
+    Embedder:   advanced.NewOpenAIEmbedder("https://api.openai.com/v1", apiKey, "text-embedding-3-small", 1536),
     EmbedModel: "text-embedding-3-small",
 })
 
@@ -59,12 +52,13 @@ db := client.MustOpen(client.Options{})
 
 | Field | Type | Default | Description |
 |:------|:-----|:--------|:------------|
-| `Mode` | `Mode` | `"embedded"` | Storage backend: `embedded`, `standard`, `remote`, `scaled` |
+| `Mode` | `Mode` | `"embedded"` | Storage backend: `embedded`, `standard`, `remote` |
 | `DataDir` | `string` | `""` | BadgerDB directory (empty = in-memory) |
 | `DSN` | `string` | `""` | Postgres connection string |
 | `Addr` | `string` | `""` | Remote server address (for `ModeRemote`) |
-| `QdrantAddr` | `string` | `""` | Qdrant gRPC address (for `ModeScaled`) |
-| `RedisAddr` | `string` | `""` | Redis address (for `ModeScaled`) |
+| `AuthToken` | `string` | `""` | Bearer token for authenticated remote servers |
+| `UseTLS` | `bool` | `false` | Enable TLS on remote gRPC connections |
+| `CACertFile` | `string` | `""` | Custom CA certificate PEM file for remote TLS |
 | `ObserveAddr` | `string` | `":7702"` | Metrics/pprof server bind address |
 | `Logger` | `*slog.Logger` | `slog.Default()` | Structured logger |
 | `MaxOpenConns` | `int` | `10` | Postgres connection pool size |
@@ -79,10 +73,9 @@ db := client.MustOpen(client.Options{})
 
 ```go
 const (
-    ModeEmbedded Mode = "embedded"  // In-process, zero external deps
+    ModeEmbedded Mode = "embedded"  // In-process, zero external deps (memory or BadgerDB)
     ModeStandard Mode = "standard"  // Postgres + pgvector
     ModeRemote   Mode = "remote"    // gRPC to contextdb server
-    ModeScaled   Mode = "scaled"    // Qdrant + Redis + Postgres
 )
 ```
 

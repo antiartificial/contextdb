@@ -74,8 +74,6 @@ graph LR
         MEM[Memory]
         BAD[BadgerDB + HNSW]
         PG[Postgres + pgvector]
-        QD[Qdrant]
-        RD[Redis]
     end
 
     GO --> GRPC
@@ -87,9 +85,9 @@ graph LR
     GQL --> RET
     EMB --> ING
     EMB --> RET
-    ING --> MEM & BAD & PG & QD & RD
-    RET --> MEM & BAD & PG & QD & RD
-    BG --> MEM & BAD & PG & QD & RD
+    ING --> MEM & BAD & PG
+    RET --> MEM & BAD & PG
+    BG --> MEM & BAD & PG
 
     style GRPC fill:#4a9eff,stroke:#333,color:#fff
     style REST fill:#4a9eff,stroke:#333,color:#fff
@@ -97,8 +95,6 @@ graph LR
     style MEM fill:#2ecc71,stroke:#333,color:#fff
     style BAD fill:#27ae60,stroke:#333,color:#fff
     style PG fill:#16a085,stroke:#333,color:#fff
-    style QD fill:#8e44ad,stroke:#333,color:#fff
-    style RD fill:#c0392b,stroke:#333,color:#fff
 ```
 
 ## Five lines to a working database
@@ -274,27 +270,11 @@ All weights normalised at query time. Different namespace modes ship tuned defau
 | **Embedded** | In-memory or BadgerDB | Dev, testing, sidecars, CLIs |
 | **Standard** | Postgres + pgvector | Production single-node |
 | **Remote** | gRPC to contextdb server | Microservices, multi-language clients |
-| **Scaled** | Qdrant + Redis + Postgres | High-throughput production |
+| **Scaled** | Reserved; unavailable | Future high-throughput profile |
 
-## Live deployment
+## Deployment
 
-The internal live instance is hosted on Aaron's Mac mini and managed by Norn. The Norn manifest is the source of truth for the current route:
-
-```bash
-export NORN_MANIFEST_URL="https://aarons-mac-mini.tail113139.ts.net/api/services/manifest"
-curl -fsS "$NORN_MANIFEST_URL" | jq '.services[] | select(.app == "contextdb")'
-```
-
-Generate or validate the expected manifest entry from the CLI:
-
-```bash
-contextdb norn manifest --endpoint "$CONTEXTDB_URL"
-contextdb norn validate --file contextdb.norn.json
-contextdb norn drift --manifest-url "$NORN_MANIFEST_URL" --endpoint "$CONTEXTDB_URL"
-contextdb norn publish --endpoint "$CONTEXTDB_URL" --publish-url "$NORN_PUBLISH_URL" --report
-```
-
-Once the service route is advertised, set `CONTEXTDB_URL` to the HTTP endpoint and use the normal REST and GraphQL APIs:
+Run locally with embedded Badger storage, or deploy single-node Postgres standard mode using Docker Compose or the Helm chart in `deploy/helm/contextdb/`. Set `CONTEXTDB_URL` to your REST endpoint to use the normal REST and GraphQL APIs:
 
 ```bash
 curl "$CONTEXTDB_URL/v1/ping"
@@ -315,9 +295,6 @@ make run
 
 # With Postgres
 docker compose up --build
-
-# Scaled mode (Qdrant + Redis + Postgres)
-docker compose --profile scaled up --build
 
 # Run all tests
 make test
@@ -342,8 +319,6 @@ contextdb/
 │   │   ├── memory/          # in-process backend
 │   │   ├── badger/          # BadgerDB + HNSW backend
 │   │   ├── postgres/        # Postgres + pgvector backend
-│   │   ├── qdrant/          # Qdrant vector backend (scaled mode)
-│   │   ├── redis/           # Redis KV + EventLog backend (scaled mode)
 │   │   └── remote/          # gRPC remote store client
 │   ├── embedding/           # auto-embedding (OpenAI, local, cached)
 │   ├── extract/             # LLM entity/relation extraction

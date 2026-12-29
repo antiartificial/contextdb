@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/antiartificial/contextdb/internal/outbound"
 	"github.com/antiartificial/contextdb/internal/retrieval"
 	"github.com/antiartificial/contextdb/internal/store"
 	"github.com/google/uuid"
@@ -439,13 +440,13 @@ type acquisitionConnectorResult struct {
 }
 
 func executeAcquisitionConnector(ctx context.Context, connector AcquisitionConnector, run AcquisitionConnectorRun, req AcquisitionExecutionRequest, maxResults int) (acquisitionConnectorResult, error) {
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	}
+	timeout := outbound.ClampTimeout(req.Timeout, 10*time.Second)
 	httpClient := req.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: timeout}
+		if _, err := outbound.ValidateURL(connector.Endpoint); err != nil {
+			return acquisitionConnectorResult{Retryable: false}, err
+		}
+		httpClient = outbound.NewSafeClient(timeout)
 	}
 	payload, err := json.Marshal(map[string]any{
 		"task_id":            run.TaskID,
@@ -485,7 +486,7 @@ func executeAcquisitionConnector(ctx context.Context, connector AcquisitionConne
 		Retryable:      acquisitionStatusRetryable(resp.StatusCode),
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return result, fmt.Errorf("acquisition execution: connector %s returned status %d: %s", connector.ID, resp.StatusCode, strings.TrimSpace(string(body)))
+		return result, fmt.Errorf("acquisition execution: connector %s returned status %d", connector.ID, resp.StatusCode)
 	}
 	items, err := decodeAcquisitionPreviewItems(body)
 	if err != nil {

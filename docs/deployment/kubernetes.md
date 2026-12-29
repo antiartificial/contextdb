@@ -52,6 +52,8 @@ persistence:
 
 ## With Postgres
 
+Store credentials in a Kubernetes Secret (`existingSecret`) rather than plain values:
+
 ```yaml
 # values-postgres.yaml
 config:
@@ -59,7 +61,12 @@ config:
 
 postgres:
   enabled: true
-  dsn: "postgres://user:pass@postgres-host:5432/contextdb?sslmode=require"
+  existingSecret: "contextdb-db-credentials"
+  existingSecretKey: "CONTEXTDB_DSN"
+
+auth:
+  existingSecret: "contextdb-auth-tokens"
+  existingSecretKey: "CONTEXTDB_AUTH_TOKENS"
 
 persistence:
   enabled: false  # not needed with Postgres
@@ -72,23 +79,26 @@ helm install contextdb deploy/helm/contextdb -f values-postgres.yaml
 ## Autoscaling
 
 ```yaml
+config:
+  mode: "standard"
+
 autoscaling:
   enabled: true
-  minReplicas: 1
-  maxReplicas: 3
+  minReplicas: 2
+  maxReplicas: 5
   targetCPUUtilization: 80
 ```
 
-When autoscaling is enabled, the chart creates a HorizontalPodAutoscaler. Note that only Postgres mode supports multiple replicas. Embedded mode uses local storage.
+When autoscaling is enabled, the chart creates a HorizontalPodAutoscaler. Embedded mode uses a `Recreate` rollout strategy and fails template rendering if `replicaCount > 1` or `autoscaling.enabled` is set.
 
 ## Ingress
+
+The chart routes Ingress traffic to the HTTP `rest` service port (7701):
 
 ```yaml
 ingress:
   enabled: true
   className: "nginx"
-  annotations:
-    nginx.ingress.kubernetes.io/backend-protocol: "GRPC"
   hosts:
     - host: contextdb.example.com
       paths:

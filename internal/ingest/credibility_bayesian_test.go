@@ -172,9 +172,9 @@ func TestEffectiveCredibility_LabelOverrides(t *testing.T) {
 	src.Labels = []string{"troll"}
 	is.Equal(src.EffectiveCredibility(), 0.05)
 
-	// Mixed: moderator + troll - first match wins (moderator)
+	// Mixed: moderator + troll - distrust label takes precedence (0.05)
 	src.Labels = []string{"moderator", "troll"}
-	is.Equal(src.EffectiveCredibility(), 1.0)
+	is.Equal(src.EffectiveCredibility(), 0.05)
 }
 
 func TestBayesianConsistencyWithLegacyCounters(t *testing.T) {

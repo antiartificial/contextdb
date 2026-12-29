@@ -1,3 +1,6 @@
+// ContextDB v1 gRPC service contract.
+// Wire framing: ContextDB v1 uses the JSON gRPC codec (application/grpc+json)
+// registered by internal/server.FormatGRPCCodec(), matching internal/server/grpc.go.
 syntax = "proto3";
 
 package contextdb.v1;
@@ -9,6 +12,7 @@ import "google/protobuf/timestamp.proto";
 service ContextDB {
   rpc Write(WriteRequest) returns (WriteResponse);
   rpc Retrieve(RetrieveRequest) returns (RetrieveResponse);
+  rpc StreamRetrieve(RetrieveRequest) returns (stream ScoredNode);
   rpc IngestText(IngestTextRequest) returns (IngestTextResponse);
   rpc GetNode(GetNodeRequest) returns (GetNodeResponse);
   rpc LabelSource(LabelSourceRequest) returns (LabelSourceResponse);
@@ -48,6 +52,11 @@ message RetrieveRequest {
   int32 top_k = 4;
   ScoreParams score_params = 5;
   google.protobuf.Timestamp as_of = 6;
+  string text = 7;
+  google.protobuf.Timestamp valid_at = 8;
+  google.protobuf.Timestamp known_at = 9;
+  repeated string labels = 10;
+  int32 max_tokens = 11;
 }
 
 message RetrieveResponse {

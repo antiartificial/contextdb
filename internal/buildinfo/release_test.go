@@ -29,7 +29,22 @@ func TestReleaseMetadataMatchesImplementation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(b), "version = \""+Version+"\"") {
-		t.Fatal("Python version differs from build")
+		t.Fatal("Python pyproject.toml version differs from build")
+	}
+	b, err = os.ReadFile("../../sdk/python/contextdb/__init__.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "__version__ = \""+Version+"\"") {
+		t.Fatal("Python __init__.py __version__ differs from build")
+	}
+	b, err = os.ReadFile("../../deploy/helm/contextdb/Chart.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chartText := string(b)
+	if !strings.Contains(chartText, "version: "+Version) || !strings.Contains(chartText, "appVersion: \""+Version+"\"") {
+		t.Fatalf("Helm Chart.yaml version/appVersion differs from build %s", Version)
 	}
 	b, err = os.ReadFile("../../docs/release-health.md")
 	if err != nil {

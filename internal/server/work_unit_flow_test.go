@@ -26,7 +26,8 @@ func TestReviewWorkUnitHTTPFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			registry, _ := NewTokenRegistry(`["review:read,write:test-secret"]`)
+			t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
+			registry, _ := NewTokenRegistry(`["review:read,write,admin:test-secret"]`)
 			srv := httptest.NewServer(registry.Middleware(NewRESTServer(db).Handler()))
 			defer srv.Close()
 			ns := "work-unit-" + uuid.NewString()
@@ -35,7 +36,7 @@ func TestReviewWorkUnitHTTPFlow(t *testing.T) {
 				t.Helper()
 				b, _ := json.Marshal(body)
 				req, _ := http.NewRequest(method, srv.URL+path, bytes.NewReader(b))
-				req.Header.Set("Authorization", "Bearer review:read,write:test-secret")
+				req.Header.Set("Authorization", "Bearer review:read,write,admin:test-secret")
 				req.Header.Set("Content-Type", "application/json")
 				response, err := srv.Client().Do(req)
 				if err != nil {

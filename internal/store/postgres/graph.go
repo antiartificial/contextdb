@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -127,21 +128,53 @@ func (g *GraphStore) GetNodeByFingerprint(ctx context.Context, ns, fingerprint s
 	}
 	return g.scanNode(ctx, `
 		SELECT id, namespace, labels, properties, model_id, fingerprint, valid_from, valid_until, tx_time, confidence, version
-		FROM (SELECT DISTINCT ON (id) * FROM nodes WHERE namespace = $1 AND fingerprint = $2
+		FROM (SELECT DISTINCT ON (id) * FROM nodes WHERE namespace = $1
 		      ORDER BY id, version DESC) latest
-		WHERE valid_from <= now() AND (valid_until IS NULL OR valid_until > now())
+		WHERE fingerprint = $2 AND valid_from <= now() AND (valid_until IS NULL OR valid_until > now())
 		ORDER BY version DESC LIMIT 1
 	`, ns, fingerprint)
 }
 
 func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.ScoredNode, error) {
-	rows, err := g.pool.Query(ctx, `
+	terms := store.LexicalTerms(q.Text)
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	escapeLike := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	identifiers := store.QueryIdentifiers(q.Text)
+	phrases := store.QuotedPhrases(q.Text)
+	matchAll := len(identifiers) > 0 || len(phrases) > 0
+	var patterns []string
+	if matchAll {
+		patterns = make([]string, 0, len(identifiers)+len(phrases))
+		for _, id := range identifiers {
+			patterns = append(patterns, "%"+escapeLike.Replace(id)+"%")
+		}
+		for _, phrase := range phrases {
+			patterns = append(patterns, "%"+escapeLike.Replace(phrase)+"%")
+		}
+	} else {
+		patterns = make([]string, 0, len(terms))
+		for _, term := range terms {
+			patterns = append(patterns, "%"+escapeLike.Replace(term)+"%")
+		}
+	}
+	quantifier := "ANY"
+	if matchAll {
+		quantifier = "ALL"
+	}
+	rows, err := g.pool.Query(ctx, fmt.Sprintf(`
 		SELECT id, namespace, labels, properties, model_id, fingerprint, valid_from, valid_until, tx_time, confidence, version
 		FROM (SELECT DISTINCT ON (id) * FROM nodes
 			WHERE namespace = $1 AND tx_time <= $2
+			AND id IN (SELECT id FROM nodes WHERE namespace = $1
+				AND lower(CASE
+					WHEN jsonb_typeof(properties->'text') = 'string' THEN properties->>'text'
+					WHEN jsonb_typeof(properties->'content') = 'string' THEN properties->>'content'
+					ELSE '' END) LIKE %s($4))
 			ORDER BY id, version DESC) latest
 		WHERE valid_from <= $3 AND (valid_until IS NULL OR valid_until > $3)
-	`, q.Namespace, q.KnownAt, q.ValidAt)
+	`, quantifier), q.Namespace, q.KnownAt, q.ValidAt, patterns)
 	if err != nil {
 		return nil, err
 	}
@@ -161,18 +194,38 @@ func (g *GraphStore) SearchText(ctx context.Context, q store.TextQuery) ([]core.
 }
 
 func (g *GraphStore) TouchNode(ctx context.Context, ns string, id uuid.UUID, at time.Time) error {
-	n, err := g.GetNode(ctx, ns, id)
-	if err != nil {
-		return err
-	}
-	if n == nil {
-		return fmt.Errorf("node %s not found in namespace %s", id, ns)
-	}
 	if at.IsZero() {
 		at = time.Now()
 	}
-	n.TxTime = at
-	return g.UpsertNode(ctx, *n)
+	tx, err := g.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, ns+"/"+id.String()); err != nil {
+		return err
+	}
+	var prevTx time.Time
+	if err := tx.QueryRow(ctx, `SELECT tx_time FROM nodes WHERE namespace = $1 AND id = $2 ORDER BY version DESC LIMIT 1`, ns, id).Scan(&prevTx); err == pgx.ErrNoRows {
+		return fmt.Errorf("node %s not found in namespace %s", id, ns)
+	} else if err != nil {
+		return err
+	}
+	if !at.After(prevTx) {
+		at = prevTx.Add(time.Microsecond)
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO nodes (id, namespace, labels, properties, model_id, fingerprint,
+			valid_from, valid_until, tx_time, confidence, version)
+		SELECT id, namespace, labels, properties, model_id, fingerprint,
+			valid_from, valid_until, $1, confidence, version + 1
+		FROM nodes WHERE namespace = $2 AND id = $3
+		ORDER BY version DESC LIMIT 1
+	`, at, ns, id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (g *GraphStore) AsOf(ctx context.Context, ns string, id uuid.UUID, t time.Time) (*core.Node, error) {
@@ -394,7 +447,7 @@ func (g *GraphStore) Walk(ctx context.Context, q store.WalkQuery) ([]core.Node, 
 		WITH RECURSIVE walk AS (
 			SELECT n.id, n.namespace, n.labels, n.properties, n.model_id, n.fingerprint,
 				   n.valid_from, n.valid_until, n.tx_time, n.confidence, n.version,
-				   0 AS depth
+				   0 AS depth, ARRAY[n.id] AS path
 			FROM nodes n
 			WHERE n.namespace = $1
 			  AND n.id = ANY($2)
@@ -402,11 +455,11 @@ func (g *GraphStore) Walk(ctx context.Context, q store.WalkQuery) ([]core.Node, 
 			  AND (n.valid_until IS NULL OR n.valid_until > $3)
 			  AND n.version = (SELECT MAX(version) FROM nodes WHERE id = n.id AND namespace = n.namespace AND tx_time <= $7)
 
-			UNION
+			UNION ALL
 
 			SELECT n2.id, n2.namespace, n2.labels, n2.properties, n2.model_id, n2.fingerprint,
 				   n2.valid_from, n2.valid_until, n2.tx_time, n2.confidence, n2.version,
-				   w.depth + 1
+				   w.depth + 1, w.path || n2.id
 			FROM walk w
 			JOIN edge_versions e ON e.namespace = $1 AND e.src = w.id
 				AND e.version = (SELECT MAX(version) FROM edge_versions
@@ -421,7 +474,7 @@ func (g *GraphStore) Walk(ctx context.Context, q store.WalkQuery) ([]core.Node, 
 				AND n2.valid_from <= $3
 				AND (n2.valid_until IS NULL OR n2.valid_until > $3)
 				AND n2.version = (SELECT MAX(version) FROM nodes WHERE id = n2.id AND namespace = n2.namespace AND tx_time <= $7)
-			WHERE w.depth < $6
+			WHERE w.depth < ($6 - 1) AND NOT (n2.id = ANY(w.path))
 		)
 		SELECT DISTINCT ON (id) id, namespace, labels, properties, model_id, fingerprint,
 			   valid_from, valid_until, tx_time, confidence, version
@@ -451,20 +504,36 @@ func (g *GraphStore) Walk(ctx context.Context, q store.WalkQuery) ([]core.Node, 
 }
 
 func (g *GraphStore) RetractNode(ctx context.Context, ns string, id uuid.UUID, reason string, at time.Time) error {
+	if at.IsZero() {
+		at = time.Now()
+	}
 	tx, err := g.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, ns+"/"+id.String()); err != nil {
+		return err
+	}
+	var prevTx time.Time
+	if err := tx.QueryRow(ctx, `SELECT tx_time FROM nodes WHERE namespace = $1 AND id = $2 ORDER BY version DESC LIMIT 1`, ns, id).Scan(&prevTx); err == pgx.ErrNoRows {
+		return fmt.Errorf("node %s not found in namespace %s", id, ns)
+	} else if err != nil {
+		return err
+	}
+	txAt := at
+	if !txAt.After(prevTx) {
+		txAt = prevTx.Add(time.Microsecond)
+	}
 
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO nodes (id, namespace, labels, properties, model_id, fingerprint,
 			valid_from, valid_until, tx_time, confidence, version)
 		SELECT id, namespace, labels, properties, model_id, fingerprint,
-			valid_from, $1, $1, confidence, version + 1
+			valid_from, $1, $4, confidence, version + 1
 		FROM nodes WHERE namespace = $2 AND id = $3
 		ORDER BY version DESC LIMIT 1
-	`, at, ns, id)
+	`, at, ns, id, txAt)
 	if err != nil {
 		return err
 	}
@@ -472,8 +541,6 @@ func (g *GraphStore) RetractNode(ctx context.Context, ns string, id uuid.UUID, r
 		return fmt.Errorf("node %s not found in namespace %s", id, ns)
 	}
 
-	// Create retraction edge via the pool (outside tx) would skip the tx,
-	// so insert directly within the transaction.
 	retractionEdge := core.Edge{
 		ID:         uuid.New(),
 		Namespace:  ns,
@@ -483,7 +550,7 @@ func (g *GraphStore) RetractNode(ctx context.Context, ns string, id uuid.UUID, r
 		Weight:     1.0,
 		Properties: map[string]any{"reason": reason},
 		ValidFrom:  at,
-		TxTime:     at,
+		TxTime:     txAt,
 	}
 
 	props, err := json.Marshal(retractionEdge.Properties)
@@ -504,6 +571,9 @@ func (g *GraphStore) RetractNode(ctx context.Context, ns string, id uuid.UUID, r
 	if err != nil {
 		return err
 	}
+	if err := insertEdgeVersion(ctx, tx, ns, retractionEdge.ID); err != nil {
+		return err
+	}
 
 	return tx.Commit(ctx)
 }
@@ -516,33 +586,39 @@ func (g *GraphStore) UpsertSource(ctx context.Context, s core.Source) error {
 		s.Labels = []string{} // pgx encodes nil slice as SQL NULL, violating NOT NULL
 	}
 	s.UpdatedAt = time.Now()
+	props, err := json.Marshal(s.Properties)
+	if err != nil || s.Properties == nil {
+		props = []byte("{}")
+	}
 
-	_, err := g.pool.Exec(ctx, `
-		INSERT INTO sources (id, namespace, external_id, labels, alpha, beta,
+	_, err = g.pool.Exec(ctx, `
+		INSERT INTO sources (id, namespace, external_id, labels, properties, alpha, beta,
 			claims_asserted, claims_validated, claims_refuted, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (namespace, external_id) DO UPDATE SET
 			labels = EXCLUDED.labels,
+			properties = EXCLUDED.properties,
 			alpha = EXCLUDED.alpha,
 			beta = EXCLUDED.beta,
 			claims_asserted = EXCLUDED.claims_asserted,
 			claims_validated = EXCLUDED.claims_validated,
 			claims_refuted = EXCLUDED.claims_refuted,
 			updated_at = EXCLUDED.updated_at
-	`, s.ID, s.Namespace, s.ExternalID, s.Labels, s.Alpha, s.Beta,
+	`, s.ID, s.Namespace, s.ExternalID, s.Labels, props, s.Alpha, s.Beta,
 		s.ClaimsAsserted, s.ClaimsValidated, s.ClaimsRefuted, s.CreatedAt, s.UpdatedAt)
 	return err
 }
 
 func (g *GraphStore) GetSourceByExternalID(ctx context.Context, ns, externalID string) (*core.Source, error) {
 	row := g.pool.QueryRow(ctx, `
-		SELECT id, namespace, external_id, labels, alpha, beta,
+		SELECT id, namespace, external_id, labels, properties, alpha, beta,
 			claims_asserted, claims_validated, claims_refuted, created_at, updated_at
 		FROM sources WHERE namespace = $1 AND external_id = $2
 	`, ns, externalID)
 
 	var s core.Source
-	err := row.Scan(&s.ID, &s.Namespace, &s.ExternalID, &s.Labels, &s.Alpha, &s.Beta,
+	var props []byte
+	err := row.Scan(&s.ID, &s.Namespace, &s.ExternalID, &s.Labels, &props, &s.Alpha, &s.Beta,
 		&s.ClaimsAsserted, &s.ClaimsValidated, &s.ClaimsRefuted, &s.CreatedAt, &s.UpdatedAt)
 	if err == pgx.ErrNoRows {
 		return nil, nil
@@ -550,19 +626,95 @@ func (g *GraphStore) GetSourceByExternalID(ctx context.Context, ns, externalID s
 	if err != nil {
 		return nil, err
 	}
+	if len(props) > 0 {
+		_ = json.Unmarshal(props, &s.Properties)
+	}
 	return &s, nil
 }
 
-func (g *GraphStore) UpdateCredibility(ctx context.Context, ns string, id uuid.UUID, delta float64) error {
-	// Positive delta increments alpha (validation), negative increments beta (refutation).
-	var q string
-	if delta >= 0 {
-		q = `UPDATE sources SET alpha = alpha + $1, updated_at = now() WHERE namespace = $2 AND id = $3`
-	} else {
-		q = `UPDATE sources SET beta = beta + $1, updated_at = now() WHERE namespace = $2 AND id = $3`
-		delta = -delta
+func (g *GraphStore) AllNodes(ctx context.Context, ns string) ([]core.Node, error) {
+	rows, err := g.pool.Query(ctx, `
+		SELECT DISTINCT ON (id) id, namespace, labels, properties, model_id, fingerprint,
+			valid_from, valid_until, tx_time, confidence, version
+		FROM nodes WHERE namespace = $1
+		ORDER BY id, version DESC
+	`, ns)
+	if err != nil {
+		return nil, err
 	}
-	tag, err := g.pool.Exec(ctx, q, delta, ns, id)
+	defer rows.Close()
+	var out []core.Node
+	for rows.Next() {
+		n, err := scanNodeRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func (g *GraphStore) AllEdges(ctx context.Context, ns string) ([]core.Edge, error) {
+	rows, err := g.pool.Query(ctx, `
+		SELECT id, namespace, src, dst, type, weight, properties, valid_from, valid_until, tx_time, invalidated_at
+		FROM edges WHERE namespace = $1
+	`, ns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []core.Edge
+	for rows.Next() {
+		var e core.Edge
+		var props []byte
+		if err := rows.Scan(&e.ID, &e.Namespace, &e.Src, &e.Dst, &e.Type, &e.Weight, &props, &e.ValidFrom, &e.ValidUntil, &e.TxTime, &e.InvalidatedAt); err != nil {
+			return nil, err
+		}
+		if len(props) > 0 {
+			_ = json.Unmarshal(props, &e.Properties)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (g *GraphStore) AllSources(ctx context.Context, ns string) ([]core.Source, error) {
+	rows, err := g.pool.Query(ctx, `
+		SELECT id, namespace, external_id, labels, properties, alpha, beta,
+			claims_asserted, claims_validated, claims_refuted, created_at, updated_at
+		FROM sources WHERE namespace = $1
+	`, ns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []core.Source
+	for rows.Next() {
+		var s core.Source
+		var props []byte
+		if err := rows.Scan(&s.ID, &s.Namespace, &s.ExternalID, &s.Labels, &props, &s.Alpha, &s.Beta,
+			&s.ClaimsAsserted, &s.ClaimsValidated, &s.ClaimsRefuted, &s.CreatedAt, &s.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if len(props) > 0 {
+			_ = json.Unmarshal(props, &s.Properties)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (g *GraphStore) UpdateCredibility(ctx context.Context, ns string, id uuid.UUID, delta float64) error {
+	// Align Beta distribution scaling with memory and Badger stores (delta*10, clamped >= 1).
+	var q string
+	scaled := delta * 10
+	if scaled >= 0 {
+		q = `UPDATE sources SET alpha = GREATEST(1.0, alpha + $1), updated_at = now() WHERE namespace = $2 AND id = $3`
+	} else {
+		q = `UPDATE sources SET beta = GREATEST(1.0, beta + $1), updated_at = now() WHERE namespace = $2 AND id = $3`
+		scaled = -scaled
+	}
+	tag, err := g.pool.Exec(ctx, q, scaled, ns, id)
 	if err != nil {
 		return err
 	}

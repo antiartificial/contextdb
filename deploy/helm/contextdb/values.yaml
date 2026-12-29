@@ -2,14 +2,32 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/antiartificial/contextdb
-  tag: "latest"
+  tag: ""
   pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
 
 service:
   type: ClusterIP
   grpcPort: 7700
   restPort: 7701
   observePort: 7702
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 resources:
   requests:
@@ -24,6 +42,12 @@ config:
   dataDir: "/data"
   logLevel: "info"
 
+auth:
+  # Optional JSON array of `tenant:role:secret` tokens; prefer existingSecret in production.
+  tokens: ""
+  existingSecret: ""
+  existingSecretKey: "CONTEXTDB_AUTH_TOKENS"
+
 persistence:
   enabled: true
   size: 1Gi
@@ -32,6 +56,11 @@ persistence:
 postgres:
   enabled: false
   dsn: ""
+  existingSecret: ""
+  existingSecretKey: "CONTEXTDB_DSN"
+
+extraEnv: []
+extraEnvFrom: []
 
 autoscaling:
   enabled: false

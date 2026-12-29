@@ -3,10 +3,12 @@ package client
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/retrieval"
 	"github.com/google/uuid"
-	"time"
 )
 
 // GapRequest configures knowledge-gap detection for a namespace.
@@ -66,10 +68,112 @@ type RetrieveRequest struct {
 	ExcludeSourceIDs []string
 	// IncludeSourceIDs returns nodes with evidence from at least one listed source.
 	IncludeSourceIDs []string
+
+	// MaxTokens optionally caps total returned content tokens when > 0.
+	MaxTokens int
+	// TokenCounter optionally overrides the token estimator used with MaxTokens.
+	TokenCounter func(string) int
+}
+
+// BudgetedRetrieveResult wraps Retrieve results with token-budget accounting.
+type BudgetedRetrieveResult struct {
+	Results        []Result `json:"results"`
+	TokenBudget    int      `json:"token_budget"`
+	TokensUsed     int      `json:"tokens_used"`
+	CountingMethod string   `json:"counting_method"`
+	OmittedCount   int      `json:"omitted_count"`
+	Truncated      bool     `json:"truncated"`
+}
+
+// RetrieveBudgeted runs retrieval and packs results into req.MaxTokens with
+// explicit accounting for tokens used and omitted candidates.
+func (h *NamespaceHandle) RetrieveBudgeted(ctx context.Context, req RetrieveRequest) (*BudgetedRetrieveResult, error) {
+	budget := req.MaxTokens
+	counter := req.TokenCounter
+	req.MaxTokens = 0
+	req.TokenCounter = nil
+
+	all, err := h.Retrieve(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	method := "char4_heuristic"
+	if counter != nil {
+		method = "custom"
+	} else {
+		counter = estimateTokens
+	}
+
+	if budget <= 0 {
+		used := 0
+		for _, r := range all {
+			used += counter(resultTextForBudget(r.Node))
+		}
+		return &BudgetedRetrieveResult{
+			Results:        all,
+			TokenBudget:    0,
+			TokensUsed:     used,
+			CountingMethod: method,
+		}, nil
+	}
+
+	packed := make([]Result, 0, len(all))
+	used := 0
+	omitted := 0
+	for _, r := range all {
+		cost := counter(resultTextForBudget(r.Node))
+		if cost < 1 {
+			cost = 1
+		}
+		if used+cost > budget {
+			omitted++
+			continue
+		}
+		packed = append(packed, r)
+		used += cost
+	}
+
+	return &BudgetedRetrieveResult{
+		Results:        packed,
+		TokenBudget:    budget,
+		TokensUsed:     used,
+		CountingMethod: method,
+		OmittedCount:   omitted,
+		Truncated:      omitted > 0,
+	}, nil
+}
+
+func estimateTokens(text string) int {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 0
+	}
+	charEst := (len(trimmed) + 3) / 4
+	wordEst := len(strings.Fields(trimmed))
+	if wordEst > charEst {
+		return wordEst
+	}
+	return charEst
+}
+
+func resultTextForBudget(n core.Node) string {
+	if s := core.NodeText(n); s != "" {
+		return s
+	}
+	return n.ID.String()
 }
 
 // Retrieve runs a hybrid retrieval query against the namespace.
 func (h *NamespaceHandle) Retrieve(ctx context.Context, req RetrieveRequest) ([]Result, error) {
+	if req.MaxTokens > 0 {
+		budgeted, err := h.RetrieveBudgeted(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return budgeted.Results, nil
+	}
+
 	start := time.Now()
 	h.db.metrics.RetrievalTotal.Inc()
 

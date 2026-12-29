@@ -9,7 +9,7 @@ Get contextdb running in under a minute.
 ## Install
 
 ```bash
-go get github.com/antiartificial/contextdb@v0.123.0
+go get github.com/antiartificial/contextdb@v1.0.0
 ```
 
 ## Embedded mode (zero dependencies)
@@ -22,7 +22,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/antiartificial/contextdb/internal/namespace"
+    "github.com/antiartificial/contextdb/pkg/advanced"
     "github.com/antiartificial/contextdb/pkg/client"
 )
 
@@ -34,7 +34,7 @@ func main() {
     defer db.Close()
 
     // Create a namespace with general-purpose scoring defaults
-    ns := db.Namespace("my-app", namespace.ModeGeneral)
+    ns := db.Namespace("my-app", advanced.ModeGeneral)
 
     // Write a fact (with a pre-computed embedding vector)
     embedding := make([]float32, 128) // replace with your real embedding
@@ -128,10 +128,6 @@ curl -X POST http://localhost:7701/graphql \
   -H "Content-Type: application/json" \
   -d '{"query":"{ search(namespace:\"my-app\", query:\"Go\") { totalCount } }"}'
 ```
-
-## Live internal instance
-
-The internal live instance is hosted on Aaron's Mac mini and managed by Norn. See [Mini/Norn deployment](deployment/norn) for discovery and health checks.
 
 ## What's next?
 

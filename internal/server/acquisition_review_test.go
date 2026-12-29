@@ -33,6 +33,7 @@ func TestRESTServerAcquisitionReviewRoutesValidateAndListCandidates(t *testing.T
 }
 
 func TestRESTServerAcquisitionExecuteDefersReviewBeforeAdmission(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 	db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})
