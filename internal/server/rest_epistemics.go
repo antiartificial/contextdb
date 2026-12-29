@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/dsl"
 	"github.com/antiartificial/contextdb/internal/retrieval"
@@ -95,4 +97,27 @@ func (s *RESTServer) handleGDPRErase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *RESTServer) handleRetractNode(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	nodeID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid node id: %w", err))
+		return
+	}
+	var req struct {
+		Reason   string `json:"reason"`
+		MaxDepth int    `json:"max_depth,omitempty"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	graph, _, _, _ := s.db.Stores()
+	res, err := compact.NewBulkRetractor(graph).CascadeRetract(r.Context(), ns, nodeID, req.Reason, req.MaxDepth)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

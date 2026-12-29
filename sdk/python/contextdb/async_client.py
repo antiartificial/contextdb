@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+import json
 from typing import Any
 from urllib.parse import quote
 
@@ -599,3 +601,32 @@ class AsyncNamespace:
         resp = await self._client.get(self._ns_url("/acquisition/retry-recommendations"), params=params)
         resp.raise_for_status()
         return resp.json().get("recommendations", [])
+
+    async def stream_events(
+        self,
+        *,
+        types: list[str] | None = None,
+        source_id: str = "",
+        since: str = "",
+        last_event_id: str = "",
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Subscribe to live Server-Sent Events for this namespace."""
+        params: dict[str, str] = {}
+        if types:
+            params["types"] = ",".join(types)
+        if source_id:
+            params["source_id"] = source_id
+        if since:
+            params["since"] = since
+        headers: dict[str, str] = {"Accept": "text/event-stream"}
+        if last_event_id:
+            headers["Last-Event-ID"] = last_event_id
+        async with self._client.stream(
+            "GET", self._ns_url("/events/stream"), params=params, headers=headers
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if line.startswith("data: "):
+                    payload = line[6:].strip()
+                    if payload:
+                        yield json.loads(payload)

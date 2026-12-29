@@ -39,6 +39,9 @@ func main() {
 		case "doctor":
 			runDoctor(os.Args[2:])
 			return
+		case "mcp":
+			runMCP(os.Args[2:])
+			return
 		case "snapshot":
 			runSnapshot(os.Args[2:])
 			return
@@ -72,6 +75,7 @@ func printUsage(w *os.File) {
 
 Commands:
   serve       Run the ContextDB gRPC, REST/GraphQL, and observability server (default)
+  mcp         Run the native Model Context Protocol (MCP) server (stdio or Streamable HTTP)
   doctor      Verify server health, readiness, migrations, and optional local consistency
   snapshot    Export, import, verify, and rehearse namespace snapshots
   worker      Run review worker cycles against a ContextDB server

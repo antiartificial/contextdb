@@ -292,6 +292,26 @@ paths:
       summary: Reconcile pending write recovery intents (admin)
       responses:
         "200": { description: Reconciled }
+  /v1/namespaces/{ns}/nodes/{id}/retract:
+    post:
+      summary: Non-destructively retract a node and cascade through derived_from dependents
+      responses:
+        "200": { description: Retraction summary }
+  /v1/namespaces/{ns}/events/stream:
+    get:
+      summary: Server-Sent Events stream of live namespace belief changes and contradiction alerts
+      parameters:
+        - name: types
+          in: query
+          schema: { type: string }
+        - name: source_id
+          in: query
+          schema: { type: string }
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200": { description: text/event-stream of namespace events }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation

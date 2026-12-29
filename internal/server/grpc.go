@@ -24,17 +24,18 @@ type contextDBService interface{}
 // Since we don't rely on protoc-generated code, this uses a manual
 // service registration approach with JSON-encoded messages over gRPC.
 type GRPCService struct {
-	db    *client.DB
-	graph store.GraphStore
-	vecs  store.VectorIndex
-	kv    store.KVStore
-	log   store.EventLog
+	db     *client.DB
+	graph  store.GraphStore
+	vecs   store.VectorIndex
+	kv     store.KVStore
+	log    store.EventLog
+	broker *EventBroker
 }
 
 // NewGRPCService returns a gRPC service backed by the given DB.
 func NewGRPCService(db *client.DB) *GRPCService {
 	graph, vecs, kv, log := db.Stores()
-	return &GRPCService{db: db, graph: graph, vecs: vecs, kv: kv, log: log}
+	return &GRPCService{db: db, graph: graph, vecs: vecs, kv: kv, log: log, broker: NewEventBroker()}
 }
 
 // Register registers all RPC methods with the gRPC server.
@@ -83,6 +84,12 @@ func (s *GRPCService) Register(srv *grpc.Server) {
 			{
 				StreamName:    "StreamRetrieve",
 				Handler:       s.handleStreamRetrieve,
+				ServerStreams: true,
+				ClientStreams: false,
+			},
+			{
+				StreamName:    "WatchEvents",
+				Handler:       s.handleWatchEvents,
 				ServerStreams: true,
 				ClientStreams: false,
 			},

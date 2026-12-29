@@ -43,7 +43,7 @@ jobs:
         working-directory: sdk/python
         run: |
           python -m pip install -e ".[dev]"
-          pytest -v tests/test_client.py
+          pytest -v tests/
 
   binaries:
     needs: verify
@@ -88,11 +88,15 @@ jobs:
             dist/contextdb.rb
 
       - name: Update Homebrew tap (when configured)
-        if: secrets.HOMEBREW_TAP_TOKEN != ''
+        if: vars.PUBLISH_HOMEBREW == 'true'
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'antiartificial/homebrew-tap' }}
         run: |
+          if [ -z "${TAP_TOKEN}" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret is empty; skipping tap push"
+            exit 0
+          fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
           mkdir -p tap/Formula
           cp dist/contextdb.rb tap/Formula/contextdb.rb
