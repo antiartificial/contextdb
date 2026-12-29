@@ -4,7 +4,7 @@ title: Query DSL
 
 # Query DSL
 
-contextdb ships two query languages that compile to the same AST and map directly to `RetrieveRequest`. Both are available as Go functions in `internal/dsl`.
+contextdb ships two query languages that compile to the same AST and map directly to `RetrieveRequest`. Both are available through `pkg/advanced` and the REST endpoint `POST /v1/namespaces/{ns}/query`.
 
 ## Tier 1: Pipe Syntax
 
@@ -165,16 +165,21 @@ parse error at 1:47: unexpected token "wher", did you mean "where"?
 ## Go API
 
 ```go
-import "github.com/antiartificial/contextdb/internal/dsl"
+import "github.com/antiartificial/contextdb/pkg/advanced"
 
 // Pipe syntax
-query, err := dsl.ParsePipe(`search "test" | where confidence > 0.7 | top 5`)
+query, err := advanced.ParsePipe(`search "test" | where confidence > 0.7 | top 5`)
 
 // CQL
-query, err := dsl.ParseCQL(`FIND "test" WHERE confidence > 0.7 LIMIT 5`)
+query, err := advanced.ParseCQL(`FIND "test" WHERE confidence > 0.7 LIMIT 5`)
 
-// Convert to RetrieveRequest
-req := dsl.ToRetrieveRequest(query)
+// Auto-detect either syntax
+query, err = advanced.ParseQuery(`search "test" | top 5`)
+
+// Convert to RetrieveRequest and apply post-retrieval WHERE filters
+req := advanced.ToRetrieveRequest(query)
+results, _ := ns.Retrieve(ctx, req)
+filtered := advanced.FilterClientResults(results, query)
 ```
 
 Both parsers produce the same `*dsl.Query` AST, which `ToRetrieveRequest` converts to a `client.RetrieveRequest` ready for the retrieval engine.

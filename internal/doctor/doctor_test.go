@@ -295,3 +295,42 @@ func decodeMap(t *testing.T, r *http.Request) map[string]any {
 	}
 	return out
 }
+
+func TestRun_BearerTokenAndObserveReadiness(t *testing.T) {
+	is := is.New(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" {
+			writeJSON(t, w, map[string]string{"status": "ready"})
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer acme:admin:secret" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/ping":
+			writeJSON(t, w, map[string]string{"status": "ok"})
+		case "/v1/version":
+			writeVersion(t, w)
+		case "/v1/features":
+			writeFeatures(t, w)
+		case "/v1/migrations":
+			writeMigrations(t, w)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	report, err := doctor.Run(context.Background(), doctor.Options{
+		BaseURL:    srv.URL,
+		ObserveURL: srv.URL,
+		Token:      "acme:admin:secret",
+	})
+	is.NoErr(err)
+	is.True(report.OK)
+	is.Equal(len(report.Checks), 5)
+	is.Equal(report.Checks[1].Name, "readiness")
+	is.True(report.Checks[1].OK)
+}

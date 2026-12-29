@@ -14,6 +14,8 @@ import (
 
 type Options struct {
 	BaseURL         string
+	ObserveURL      string
+	Token           string
 	Client          *http.Client
 	SampleWrite     bool
 	SampleNamespace string
@@ -107,9 +109,17 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		httpClient = &http.Client{Timeout: 5 * time.Second}
 	}
 
-	runner := &runner{baseURL: target, client: httpClient}
+	runner := &runner{baseURL: target, token: strings.TrimSpace(opts.Token), client: httpClient}
 	report := Report{Target: target}
 	report.Checks = append(report.Checks, runner.checkPing(ctx))
+	if strings.TrimSpace(opts.ObserveURL) != "" {
+		obsTarget, err := normalizeBaseURL(opts.ObserveURL)
+		if err != nil {
+			report.Checks = append(report.Checks, CheckResult{Name: "readiness", OK: false, Detail: err.Error()})
+		} else {
+			report.Checks = append(report.Checks, runner.checkReadyz(ctx, obsTarget))
+		}
+	}
 
 	version, check := runner.checkVersion(ctx)
 	report.Checks = append(report.Checks, check)
@@ -144,7 +154,27 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 
 type runner struct {
 	baseURL string
+	token   string
 	client  *http.Client
+}
+
+func (r *runner) checkReadyz(ctx context.Context, observeBaseURL string) CheckResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, observeBaseURL+"/readyz", nil)
+	if err != nil {
+		return CheckResult{Name: "readiness", OK: false, Detail: err.Error()}
+	}
+	if r.token != "" {
+		req.Header.Set("Authorization", "Bearer "+r.token)
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return CheckResult{Name: "readiness", OK: false, Detail: err.Error()}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return CheckResult{Name: "readiness", OK: false, Detail: "/readyz returned " + resp.Status}
+	}
+	return CheckResult{Name: "readiness", OK: true, Detail: "observe /readyz responded ok"}
 }
 
 func (r *runner) checkPing(ctx context.Context) CheckResult {
@@ -268,6 +298,9 @@ func (r *runner) getJSON(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return err
 	}
+	if r.token != "" {
+		req.Header.Set("Authorization", "Bearer "+r.token)
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return err
@@ -292,6 +325,9 @@ func (r *runner) postJSON(ctx context.Context, path string, in, out any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if r.token != "" {
+		req.Header.Set("Authorization", "Bearer "+r.token)
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return err

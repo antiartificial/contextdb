@@ -224,3 +224,65 @@ def test_acquisition_review_async_contract_and_errors():
         assert requests[-1].url.raw_path.decode().endswith("/candidates/candidate%2F1/reject")
 
     asyncio.run(scenario())
+
+
+def test_parity_methods_and_budgeted_retrieve_escape_namespaces():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("/write"):
+            return httpx.Response(200, json={"node_id": "n1", "admitted": True})
+        if request.url.path.endswith("/retrieve"):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": "n1",
+                            "namespace": "team/a b",
+                            "labels": ["Claim"],
+                            "properties": {"text": "hello"},
+                            "score": 0.9,
+                            "score_breakdown": {"similarity": 0.4, "confidence": 0.3, "recency": 0.1, "utility": 0.1},
+                        }
+                    ],
+                    "token_budget": 30,
+                    "tokens_used": 10,
+                    "counting_method": "char4_heuristic",
+                    "omitted_count": 2,
+                    "truncated": True,
+                },
+            )
+        if request.url.path.endswith("/validate"):
+            return httpx.Response(200, json={"node_id": "n1", "action": "validate", "confidence": 0.92, "utility": 0.5})
+        if request.url.path.endswith("/query"):
+            return httpx.Response(200, json={"results": []})
+        if request.url.path.endswith("/belief-diff"):
+            return httpx.Response(200, json={"conflicts": []})
+        if request.url.path.endswith("/gdpr/erase"):
+            return httpx.Response(200, json={"nodes_erased": 1})
+        return httpx.Response(200, json={"status": "ok"})
+
+    with httpx.Client(base_url="https://api.example", transport=httpx.MockTransport(handler)) as http_client:
+        ns = Namespace(http_client, "team/a b", "general")
+        w = ns.write(content="hello", source_id="s", valid_from="2026-01-01T00:00:00Z", mem_type="semantic", skip_dedup=True)
+        assert w.admitted is True
+        budgeted = ns.retrieve_budgeted(text="hello", max_tokens=30)
+        assert budgeted.token_budget == 30
+        assert budgeted.omitted_count == 2
+        assert budgeted.truncated is True
+        assert budgeted.results[0].score_breakdown.confidence == 0.3
+        fb = ns.validate_claim("n1")
+        assert fb.confidence == 0.92
+        ns.query_dsl('search "hello" | top 5')
+        ns.belief_diff(["n1"])
+        ns.gdpr_erase(source_id="s", reason="user request")
+
+    assert requests[0].url.raw_path.decode() == "/v1/namespaces/team%2Fa%20b/write"
+    assert json.loads(requests[0].content)["skip_dedup"] is True
+    assert requests[1].url.raw_path.decode() == "/v1/namespaces/team%2Fa%20b/retrieve"
+    assert json.loads(requests[1].content)["max_tokens"] == 30
+    assert requests[3].url.raw_path.decode() == "/v1/namespaces/team%2Fa%20b/query"
+    assert requests[4].url.raw_path.decode().startswith("/v1/namespaces/team%2Fa%20b/belief-diff")
+    assert requests[5].url.raw_path.decode() == "/v1/namespaces/team%2Fa%20b/gdpr/erase"

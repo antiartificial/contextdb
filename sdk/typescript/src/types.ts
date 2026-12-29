@@ -7,6 +7,10 @@ export interface WriteRequest {
   vector?: number[];
   modelId?: string;
   confidence?: number;
+  validFrom?: string;
+  memType?: string;
+  dedup?: boolean;
+  skipDedup?: boolean;
 }
 
 /** Result of a write operation. */
@@ -36,6 +40,8 @@ export interface RetrieveRequest {
   knownAt?: string;
   includeSourceIds?: string[];
   excludeSourceIds?: string[];
+  /** Optional token budget for packed retrieval envelopes. */
+  maxTokens?: number;
 }
 
 /** Scoring parameter overrides. */
@@ -45,6 +51,14 @@ export interface ScoreParams {
   recencyWeight?: number;
   utilityWeight?: number;
   decayAlpha?: number;
+}
+
+/** Weighted score component contributions. */
+export interface ScoreBreakdown {
+  similarity: number;
+  confidence: number;
+  recency: number;
+  utility: number;
 }
 
 /** A single retrieval result. */
@@ -58,7 +72,18 @@ export interface Result {
   confidenceScore: number;
   recencyScore: number;
   utilityScore: number;
+  scoreBreakdown: ScoreBreakdown;
   retrievalSource: string;
+}
+
+/** Token-budgeted retrieval envelope. */
+export interface BudgetedRetrieveResult {
+  results: Result[];
+  tokenBudget: number;
+  tokensUsed: number;
+  countingMethod: string;
+  omittedCount: number;
+  truncated: boolean;
 }
 
 /** Result of a text ingestion. */
@@ -66,6 +91,46 @@ export interface IngestResult {
   nodesWritten: number;
   edgesWritten: number;
   rejected: number;
+}
+
+/** Result of a feedback action (validate, refute, useful, stale). */
+export interface FeedbackResult {
+  nodeId: string;
+  action: string;
+  confidence: number;
+  utility: number;
+  sourceId?: string;
+  sourceCredibility?: number;
+  reason?: string;
+}
+
+/** Request to compare ranking factors of two nodes. */
+export interface ExplainRankRequest {
+  nodeId: string;
+  otherNodeId: string;
+  text?: string;
+  vector?: number[];
+  asOf?: string;
+  maxDepth?: number;
+  scoreParams?: ScoreParams;
+}
+
+/** Request to persist an operator review workflow decision. */
+export interface ReviewDecisionRequest {
+  reviewId: string;
+  status: 'open' | 'assigned' | 'resolved' | 'snoozed' | string;
+  owner?: string;
+  decision?: string;
+  note?: string;
+  recheckAt?: string;
+}
+
+/** Request to erase data under GDPR. */
+export interface GDPREraseRequest {
+  sourceId?: string;
+  entityName?: string;
+  nodeIds?: string[];
+  reason?: string;
 }
 
 /** Connector used by acquisition execution workflows. */
@@ -108,6 +173,8 @@ export interface AcquisitionExecutionPlan {
 export interface ReviewWorkerRequest {
   execute?: boolean;
   limit?: number;
+  allowedActions?: string[];
+  /** @deprecated Prefer camelCase allowedActions. */
   allowed_actions?: string[];
   evaluator?: 'rules' | 'webhook';
 }

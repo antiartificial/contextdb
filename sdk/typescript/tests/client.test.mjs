@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
-const { ContextDB } = await import('../dist/client.js')
+const { ContextDB } = await import('../dist/index.js')
 const requests = []
 const originalFetch = globalThis.fetch
 
@@ -30,11 +30,54 @@ test('retrieve sends independent candidate and rerank budgets', async () => {
   assert.equal(requests[0].body.rerank_k, 12)
 })
 
+test('retrieveBudgeted returns token accounting and scoreBreakdown', async () => {
+  mockFetch(() => json({
+    results: [{ id: 'n1', namespace: 'team/a', labels: ['Claim'], properties: { text: 'hello' }, score: 0.9, similarity_score: 0.8, confidence_score: 0.9, recency_score: 1, utility_score: 0.5, score_breakdown: { similarity: 0.4, confidence: 0.3, recency: 0.1, utility: 0.1 }, retrieval_source: 'vector' }],
+    token_budget: 25,
+    tokens_used: 12,
+    counting_method: 'char4_heuristic',
+    omitted_count: 1,
+    truncated: true,
+  }))
+  const res = await new ContextDB('https://api.example').namespace('team/a').retrieveBudgeted({ text: 'hello', maxTokens: 25 })
+  assert.match(requests[0].url, /namespaces\/team%2Fa\/retrieve$/)
+  assert.equal(requests[0].body.max_tokens, 25)
+  assert.equal(res.tokenBudget, 25)
+  assert.equal(res.tokensUsed, 12)
+  assert.equal(res.omittedCount, 1)
+  assert.equal(res.truncated, true)
+  assert.equal(res.results[0].scoreBreakdown.confidence, 0.3)
+})
+
 test('source retraction sends a scoped correction', async () => {
   mockFetch(() => new Response(null, { status: 204 }))
   await new ContextDB('https://api.example').namespace('team/a').retractSourceAssertion('node-1', 'ledger/a', 'corrected')
   assert.match(requests[0].url, /namespaces\/team%2Fa\/nodes\/node-1\/retract-source$/)
   assert.deepEqual(requests[0].body, { source_id: 'ledger/a', reason: 'corrected' })
+})
+
+test('write, feedback, DSL, diff, and GDPR methods encode namespaces', async () => {
+  mockFetch((req) => {
+    if (req.url.endsWith('/write')) return json({ node_id: 'n1', admitted: true })
+    if (req.url.endsWith('/validate')) return json({ node_id: 'n1', action: 'validate', confidence: 0.95, utility: 0.5 })
+    if (req.url.endsWith('/query')) return json({ results: [] })
+    if (req.url.includes('/belief-diff')) return json({ conflicts: [] })
+    if (req.url.endsWith('/gdpr/erase')) return json({ nodes_erased: 1 })
+    return json({ status: 'ok' })
+  })
+  const ns = new ContextDB('https://api.example').namespace('team/a b')
+  await ns.write({ content: 'fact', sourceId: 'src', validFrom: '2026-01-01T00:00:00Z', memType: 'semantic', skipDedup: true })
+  const fb = await ns.validateClaim('n1')
+  await ns.queryDSL('search "fact" | top 5')
+  await ns.beliefDiff(['n1'])
+  await ns.gdprErase({ sourceId: 'src', reason: 'user request' })
+  assert.match(requests[0].url, /namespaces\/team%2Fa%20b\/write$/)
+  assert.equal(requests[0].body.skip_dedup, true)
+  assert.equal(requests[0].body.mem_type, 'semantic')
+  assert.equal(fb.confidence, 0.95)
+  assert.match(requests[2].url, /namespaces\/team%2Fa%20b\/query$/)
+  assert.match(requests[3].url, /namespaces\/team%2Fa%20b\/belief-diff\?node_ids=n1$/)
+  assert.match(requests[4].url, /namespaces\/team%2Fa%20b\/gdpr\/erase$/)
 })
 
 test('acquisition execution sends review-before-admission and escapes its namespace', async () => {
@@ -59,12 +102,12 @@ test('candidate decisions and review worker use the documented mocked transport 
   const ns = new ContextDB('https://api.example').namespace('a/b', 'general mode')
   assert.deepEqual(await ns.acquisitionReviewCandidates(), [{ candidate_id: 'candidate/1' }])
   assert.deepEqual(await ns.decideAcquisitionCandidate('candidate/1', 'approve', 'ana', 'verified'), { decision: { status: 'admitted' } })
-  assert.deepEqual(await ns.runReviewWorker(), { dry_run: true, evaluated: 2 })
+  assert.deepEqual(await ns.runReviewWorker({ allowedActions: ['validate'] }), { dry_run: true, evaluated: 2 })
   assert.deepEqual(await ns.reviewWorkerRuns(), [{ run_id: 'run-1' }])
   assert.match(requests[0].url, /namespaces\/a%2Fb\/acquisition\/review\/candidates\?mode=general%20mode$/)
   assert.match(requests[1].url, /candidates\/candidate%2F1\/approve$/)
   assert.deepEqual(requests[1].body, { mode: 'general mode', actor: 'ana', note: 'verified' })
-  assert.deepEqual(requests[2].body, { execute: false })
+  assert.deepEqual(requests[2].body, { execute: false, allowed_actions: ['validate'] })
 })
 
 test('review APIs surface HTTP errors and reject unsupported decisions before transport', async () => {

@@ -122,6 +122,14 @@ func isPublicHealthPath(path string) bool {
 	return path == "/health" || path == "/healthz" || path == "/readyz"
 }
 
+func isPublicAdminShell(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := r.URL.Path
+	return p == "/admin" || p == "/admin/" || p == "/admin/debugger" || strings.HasPrefix(p, "/admin/assets/")
+}
+
 func requiredPermission(r *http.Request) Permission {
 	p := r.URL.Path
 	if p == "/admin" || p == "/admin/" || strings.HasPrefix(p, "/admin/") {
@@ -165,7 +173,7 @@ func (r *TokenRegistry) Middleware(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if isPublicHealthPath(q.URL.Path) {
+		if isPublicHealthPath(q.URL.Path) || isPublicAdminShell(q) {
 			next.ServeHTTP(w, q)
 			return
 		}
