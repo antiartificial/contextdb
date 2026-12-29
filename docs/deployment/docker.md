@@ -31,19 +31,16 @@ docker compose up --build
 The included `docker-compose.yml` starts contextdb with a Postgres + pgvector backend:
 
 ```yaml
-version: "3.9"
-
 services:
   contextdb:
     build: .
     ports:
       - "7700:7700"   # gRPC
       - "7701:7701"   # REST
-    volumes:
-      - contextdb-data:/data
+      - "7702:7702"   # Observe & Admin UI
     environment:
-      - CONTEXTDB_DATA_DIR=/data
-      - CONTEXTDB_LOG_LEVEL=debug
+      - CONTEXTDB_MODE=standard
+      - CONTEXTDB_LOG_LEVEL=info
       - CONTEXTDB_DSN=postgres://contextdb:contextdb@postgres:5432/contextdb?sslmode=disable
     depends_on:
       postgres:
@@ -66,32 +63,38 @@ services:
       retries: 5
 
 volumes:
-  contextdb-data:
   pg-data:
 ```
 
 ## Dockerfile
 
-The multi-stage Dockerfile produces a minimal image:
+The multi-stage Dockerfile builds the embedded Admin UI with Node 24, compiles a static Go 1.25 binary, and runs as non-root `65532:65532` in `scratch` with `/data` owned by `65532:65532`:
 
 ```dockerfile
-# Stage 1: build
-FROM golang:1.22-alpine AS builder
+FROM node:24-alpine AS admin-ui-builder
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY internal/admin/ui ./internal/admin/ui
+RUN npm ci && npm run admin:build
+
+FROM golang:1.25-alpine AS builder
 RUN apk add --no-cache ca-certificates git make
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+COPY --from=admin-ui-builder /src/internal/admin/dist ./internal/admin/dist
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath -ldflags="-s -w -extldflags=-static" \
-    -o /out/contextdb ./cmd/contextdb
+    -o /out/contextdb ./cmd/contextdb && mkdir -p /out/data
 
-# Stage 2: scratch runtime
 FROM scratch
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /out/contextdb /contextdb
+COPY --from=builder --chown=65532:65532 /out/data /data
+USER 65532:65532
 VOLUME ["/data"]
-EXPOSE 7700 7701
+EXPOSE 7700 7701 7702
 ENTRYPOINT ["/contextdb"]
 ```
 

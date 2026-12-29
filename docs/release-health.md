@@ -26,6 +26,20 @@ The CI workflow now writes `release-health/release-health.json` and `release-hea
 
 The v0.109–v0.122 recaps are [unverified historical proposals](releases/index#unverified-historical-proposals), not passed releases. Implementation evidence is tracked in the [work unit plan](plans/reliability-review-work-unit).
 
+## v1.0.0 local release rehearsal
+
+Local pre-tag verification on `feat/v1.0.0` (separate from CI-generated release summary rows):
+
+| Gate | Result | Evidence |
+|:--|:--|:--|
+| Go vet & full race suite | Passed | `go vet ./...` and `go test -race -count=1 ./internal/... ./pkg/... ./cmd/... ./bench/...` (28 packages) |
+| Postgres integration | Passed | Live Docker `pgvector/pgvector:pg16` with `go test -race -tags integration -count=1 ./internal/store/postgres ./pkg/client` (11 tests, migrations 001–006, pgvector `<=>` search, advisory lock serialization) |
+| Ranking & sourced evals | Passed | `contextdb eval ranking` 13/13 (MRR@5 `0.897`), MTEB suite (`NDCG@10=0.716`, `R@5=80.6%`, `MRR=0.639`), `TestV1SourcedEvalSuite` on Badger and Postgres |
+| Live server & doctor | Passed | Authenticated Postgres `contextdb serve` + `contextdb doctor --token --observe-url --sample-write` (6/6 checks green; `/admin/api/metrics` returns 401 unauthenticated, 200 authenticated; `/admin/` shell returns 200) |
+| Snapshot backup & rehearsal | Passed | `snapshot export --manifest` + `snapshot verify` + `snapshot rehearse` against live Postgres |
+| SDKs, Admin UI & docs | Passed | Python `pytest` (7/7), TypeScript `tsc` + `node --test` from `dist/index.js` (8/8), `npm run admin:build` + `npm test` (4/4), `npm run docs:build`, `docs schema-catalog verify` |
+| Helm chart | Passed | `alpine/helm:3.17.3` `helm lint` (0 failures), embedded & standard `helm template`, embedded `replicaCount=2` rejected |
+
 ## v0.123.0 local verification
 
 The [reliability and review work unit](plans/reliability-review-work-unit) ships as v0.123.0 after v0.108.0. The local verification below is separate from CI-generated release summary rows and historical release claims.

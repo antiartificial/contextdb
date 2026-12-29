@@ -8,7 +8,6 @@ data:
   CONTEXTDB_MODE: {{ .Values.config.mode | quote }}
   CONTEXTDB_DATA_DIR: {{ .Values.config.dataDir | quote }}
   CONTEXTDB_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
-  CONTEXTDB_DSN: {{ .Values.postgres.dsn | quote }}
-  CONTEXTDB_GRPC_ADDR: {{ printf ":%d" (int .Values.service.grpcPort) | quote }}
-  CONTEXTDB_REST_ADDR: {{ printf ":%d" (int .Values.service.restPort) | quote }}
-  CONTEXTDB_OBS_ADDR: {{ printf ":%d" (int .Values.service.observePort) | quote }}
+  CONTEXTDB_GRPC_ADDR: {{ printf "0.0.0.0:%d" (int .Values.service.grpcPort) | quote }}
+  CONTEXTDB_REST_ADDR: {{ printf "0.0.0.0:%d" (int .Values.service.restPort) | quote }}
+  CONTEXTDB_OBS_ADDR: {{ printf "0.0.0.0:%d" (int .Values.service.observePort) | quote }}

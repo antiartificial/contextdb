@@ -31,4 +31,4 @@ __all__ = [
     "WriteRequest",
     "WriteResult",
 ]
-__version__ = "0.123.0"
+__version__ = "1.0.0"

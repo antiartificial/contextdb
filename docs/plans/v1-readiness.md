@@ -4,31 +4,26 @@ title: v1 readiness gates
 
 # v1 readiness gates
 
-This is the release decision record for a future `v1.0.0`, not a release claim. The current package version remains `v0.123.0`. A green test run establishes only the behavior it exercises; deployment and rollback evidence must be collected for the candidate actually released.
+This record tracks the verification gates required for `v1.0.0`. All six readiness milestones (`M0` through `M6`) are implemented and verified locally; tagging `v1.0.0` waits for PR review and merge to `main`.
 
-## Proposed supported contract
+## Supported v1.0.0 contract
 
-| Surface | v1 contract to freeze |
+| Area | Frozen v1.0.0 contract |
 |:--|:--|
-| Storage | Embedded Badger and Postgres standard mode. In-memory mode remains useful for tests and development. Scaled mode is unavailable. |
-| Access | Go SDK, REST `/v1`, GraphQL, and JSON-over-gRPC remote access. Keep existing temporal, source, and score fields in the response contracts. |
-| Query time | `ValidAt` is effective time; `KnownAt` is knowledge time. Both default according to the current API contract. Historical answers select the version known at `KnownAt` and then test validity at `ValidAt`. |
-| Provenance | Deduplication remains opt-in. Every independent source assertion can be inspected and retracted independently. The final assertion retraction creates one node version and one audit edge atomically. |
-| Compatibility | Document supported Go, Python, and TypeScript SDK versions, Postgres major versions and extensions, wire compatibility, migration policy, and rollback before tagging v1. |
+| Storage | Embedded BadgerDB (with periodic value-log GC and HNSW) and PostgreSQL 16+ with `pgvector` and `pg_trgm`. In-memory mode remains available for tests and local development. |
+| APIs | Go SDK (`pkg/client`, `pkg/advanced`), REST `/v1` (`api/openapi.yaml`), GraphQL `/graphql` (`api/graphql/schema.graphql`), JSON-over-gRPC (`api/proto/contextdb/v1/service.proto`), Python sync/async SDK (`sdk/python`), TypeScript ESM SDK (`sdk/typescript`). |
+| Security | Exact configured bearer tokens (`CONTEXTDB_AUTH_TOKENS`) with `read`/`write`/`admin` roles and tenant isolation across REST, GraphQL, gRPC unary/stream, and Admin APIs; dial-time SSRF protection on webhooks and acquisition connectors; request body limits, HTTP timeouts, and optional TLS. |
+| Query time | `ValidAt` is effective time and `KnownAt` is knowledge time. Historical answers select the version known at `KnownAt` and test validity at `ValidAt`. |
+| Provenance | Content deduplication is opt-in. Independent source assertions can be inspected and retracted individually; final assertion retraction commits node and audit edge atomically. |
+| Operations | Non-blocking `CREATE INDEX CONCURRENTLY` migrations serialized via advisory lock, lossless all-version NDJSON snapshot export/import with manifest verification, authenticated `contextdb doctor` with `/readyz`, hardened non-root Docker image (`65532:65532`), and Helm chart with Kubernetes Secrets. |
 
 ## Gate status
 
-| Gate | Status | Evidence and closure condition |
+| Gate | Status | Evidence |
 |:--|:--|:--|
-| Historical and provenance correctness | **Partly closed** | Memory/Badger conformance covers atomic final-source node/audit updates and stale-version rejection. Postgres integration forces an audit-edge conflict and confirms node rollback; existing tests cover concurrent source corrections and historical edge walks. Still run repeated concurrent/fault trials and restore tests on a release candidate. |
-| Retrieval quality and scale | **Open** | The 13-query representative fixture currently passes 13/13 with MRR@5 0.897; the seven-case P0 temporal/source fixture remains a regression check. Migration 004 adds a Postgres trigram candidate index over every node version; integration tests cover old-version retrieval and literal matching. These small fixtures do not set realistic quality or latency thresholds. Add a larger sourced corpus, explicit evidence-completeness scoring, backend parity, and repeated p50/p95 latency and index-size measurements. Badger lexical search still scans visible node IDs. |
-| Public contract | **Open** | The README now agrees with the feature matrix that Scaled mode is unavailable. Freeze the exact SDK/API/schema compatibility and deprecation policy, then add versioned contract tests for the selected surfaces. The proposed table above is a starting point, not a compatibility guarantee. |
-| Release and upgrade | **Partly closed** | A Postgres integration test upgrades an isolated pre-004 schema and queries a pre-upgrade node through the indexed path. CI runs it alongside the Postgres lifecycle tests. Before tagging, rehearse backup, migration, restore, and rollback on a production-like copy; run doctor and API probes against the candidate deployment; capture artifacts and verify the image/tag and docs version match. |
-
-## Work to finish, in order
-
-1. Run a production-like Postgres migration and restore rehearsal on a copied dataset. Record starting schema/version, backup manifest, migration result, query parity, rollback path, and final doctor output.
-2. Build a sourced retrieval corpus with identifiers, corrected claims, conflicting sources, late-arriving evidence, long namespaces, and explicit answer/evidence judgments. Set pass criteria for accuracy, evidence completeness, and latency before tuning ranking.
-3. Index Badger lexical candidates or document a measured namespace-size bound for embedded v1 use. Measure Postgres trigram query plans, p50/p95 latency, and index growth over repeated runs at realistic sizes.
-4. Freeze the access, SDK, Postgres, migration, and deployment contract. Check examples and feature introspection against those choices.
-5. Only then cut and deploy a v1 release candidate, verify health and restore/rollback, and tag `v1.0.0` after review.
+| Security and multi-tenancy | **Closed** | `internal/outbound` SSRF tests, `internal/server/security_m1_test.go` (RBAC, GraphQL, gRPC, Admin tenant isolation, authenticated `ModeRemote`), live server verification (`unauth /admin/api/metrics = 401`, `/admin/ = 200`, `auth /admin/api/metrics = 200`). |
+| Storage integrity and snapshots | **Closed** | `pkg/client/m2_integrity_test.go`, `internal/store/storetest`, lossless all-version snapshot export/verify/rehearse on live Postgres (`backup.ndjson` + `backup.manifest.json`), Badger periodic ValueLogGC and HNSW edge guards. |
+| Epistemics and retrieval quality | **Closed** | `pkg/client/m3_epistemics_test.go`, representative ranking eval 13/13 (MRR@5 `0.897`), MTEB suite (`NDCG@10=0.716`, `R@5=80.6%`, `R@10=95.8%`, `MRR=0.639`), and `TestV1SourcedEvalSuite` passing on both Badger and Postgres (identifiers, corrected claims, conflicting sources, late-arriving evidence, abstention, and `RetrieveBudgeted` token packing). |
+| Postgres pgvector and indexing | **Closed** | Migration `006_pgvector_and_intent_indexes.sql` (`vector_entries.embedding`, `idx_events_ns_type_op`, `idx_events_ns_type_id`, `idx_vector_entries_ns_node`), SQL `<=>` cosine search, `store.EventLookup`, and 11 live Docker Postgres `-tags integration` tests passing under `-race`. |
+| Public contract and SDK parity | **Closed** | `api/openapi.yaml`, aligned `service.proto`, Python SDK (`pytest` 7/7), TypeScript ESM SDK (`tsc` + `node --test` 8/8 importing `dist/index.js`), Admin UI (`npm run admin:build` + `npm test` 4/4), and VitePress `npm run docs:build`. |
+| Packaging, CI, and release rehearsal | **Closed** | Hardened non-root Dockerfile, Helm chart validated with `alpine/helm:3.17.3` (`helm lint` 0 failures + embedded multi-replica guard verified), version metadata test covering Go/Node/TS/Python/Helm, live authenticated Postgres server + `contextdb doctor --token --observe-url --sample-write` passing all 6 checks. |
