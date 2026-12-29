@@ -114,6 +114,11 @@ type Options struct {
 	// VectorDimensions is the embedding vector dimensionality for ModeScaled.
 	// Required when using Qdrant. Default: 1536.
 	VectorDimensions int
+
+	// PostgresHNSWDims enables an opt-in pgvector partial expression HNSW cosine
+	// index on vector_entries.embedding for vectors of this fixed dimension (1..2000).
+	// Zero keeps exact SQL cosine search without creating an HNSW index.
+	PostgresHNSWDims int
 }
 
 func (o *Options) withDefaults() Options {
@@ -283,11 +288,18 @@ func (db *DB) connectPostgres() error {
 
 	inner := pool.Inner()
 	db.graph = pgstore.NewGraphStore(inner)
-	db.vecs = pgstore.NewVectorIndex(inner)
+	pgVecs := pgstore.NewVectorIndex(inner)
+	if db.opts.PostgresHNSWDims > 0 {
+		if err := pgVecs.EnsureHNSWIndex(ctx, db.opts.PostgresHNSWDims); err != nil {
+			pool.Close()
+			return fmt.Errorf("postgres hnsw index: %w", err)
+		}
+	}
+	db.vecs = pgVecs
 	db.kv = pgstore.NewKVStore(inner)
 	db.log = pgstore.NewEventLog(inner)
 	db.pingFn = inner.Ping
-	db.logger.Info("contextdb connected", "mode", "standard", "storage", "postgres")
+	db.logger.Info("contextdb connected", "mode", "standard", "storage", "postgres", "hnsw_dims", db.opts.PostgresHNSWDims)
 	return nil
 }
 

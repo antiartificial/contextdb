@@ -91,12 +91,24 @@ func ScoreNode(n Node, similarity, utility float64, p ScoreParams) ScoredNode {
 		return ScoredNode{Node: n, Score: 0, RetrievalSource: "invalid"}
 	}
 
-	// recency decay
+	// recency decay + query-aware bounded interval specificity
 	age := p.AsOf.Sub(n.ValidFrom).Hours()
 	if age < 0 {
 		age = 0
 	}
 	recency := math.Exp(-p.DecayAlpha * age)
+	if n.ValidUntil != nil {
+		spanHours := n.ValidUntil.Sub(n.ValidFrom).Hours()
+		hoursUntilExpiry := n.ValidUntil.Sub(p.AsOf).Hours()
+		if spanHours > 0 && hoursUntilExpiry > 0 {
+			// Tighter validity intervals that bracket p.AsOf rank above stale
+			// evergreen claims while still tapering cleanly near expiration.
+			intervalSpec := (1.0 / (1.0 + spanHours/720.0)) * clamp01(1.0-math.Exp(-0.02*hoursUntilExpiry))
+			if intervalSpec > recency {
+				recency = intervalSpec
+			}
+		}
+	}
 
 	// confidence: treat 0 as neutral 0.5
 	conf := n.Confidence

@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.0.0 Release**](docs/releases/v1.0.0.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.1.0 Release**](docs/releases/v1.1.0.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.0.0`. Production-ready embedded and Postgres-backed memory server with versioned Go, Python, and TypeScript SDKs, bearer RBAC, tenant isolation, and token-budgeted retrieval.
+**Current release:** `v1.1.0`. Production-ready embedded and Postgres-backed memory server with versioned Go, Python, and TypeScript SDKs, bearer RBAC, tenant isolation, server-managed background workers, Badger trigram lexical indexing, optional Postgres pgvector HNSW, OTel tracing, and per-tenant rate limiting.
 
 
 ## What & Why
@@ -286,7 +286,15 @@ curl -X POST "$CONTEXTDB_URL/graphql" \
 ## Quick start
 
 ```bash
+# Go library
 go get github.com/antiartificial/contextdb@latest
+
+# Homebrew CLI (macOS / Linux)
+brew install antiartificial/tap/contextdb
+
+# Python / TypeScript SDKs
+pip install contextdb
+npm install contextdb
 ```
 
 ```bash

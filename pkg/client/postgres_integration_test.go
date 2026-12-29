@@ -6,13 +6,18 @@ package client_test
 import (
 	"context"
 	"errors"
-	"github.com/google/uuid"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/namespace"
+	"github.com/antiartificial/contextdb/internal/observe"
 	"github.com/antiartificial/contextdb/internal/store"
 	"github.com/antiartificial/contextdb/pkg/client"
 )
@@ -411,5 +416,176 @@ func TestPostgresReviewLeaseExclusiveAndReleased(t *testing.T) {
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPostgresHNSWIndexCreationAndSearch(t *testing.T) {
+	dsn := os.Getenv("CONTEXTDB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("CONTEXTDB_TEST_POSTGRES_DSN is required")
+	}
+	ctx := context.Background()
+	db := client.MustOpen(client.Options{
+		Mode:             client.ModeStandard,
+		DSN:              dsn,
+		PostgresHNSWDims: 8,
+	})
+	defer db.Close()
+
+	nsName := "pg-hnsw-" + uuid.NewString()[:8]
+	ns := db.Namespace(nsName, namespace.ModeGeneral)
+	target, err := ns.Write(ctx, client.WriteRequest{
+		Content:  "HNSW cosine search verification claim",
+		SourceID: "ops",
+		Vector:   vec8(2),
+	})
+	if err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if _, err := ns.Write(ctx, client.WriteRequest{
+		Content:  "Unrelated decoy vector",
+		SourceID: "ops",
+		Vector:   vec8(5),
+	}); err != nil {
+		t.Fatalf("write decoy: %v", err)
+	}
+
+	results, err := ns.Retrieve(ctx, client.RetrieveRequest{
+		Vector: vec8(2),
+		TopK:   2,
+	})
+	if err != nil {
+		t.Fatalf("retrieve via HNSW path: %v", err)
+	}
+	if len(results) == 0 || results[0].Node.ID != target.NodeID {
+		t.Fatalf("expected target %s first, got %+v", target.NodeID, results)
+	}
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgxpool: %v", err)
+	}
+	defer pool.Close()
+
+	var idxDef string
+	if err := pool.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_vector_entries_embedding_hnsw_8'`).Scan(&idxDef); err != nil {
+		t.Fatalf("expected HNSW index in pg_indexes: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(idxDef), "using hnsw") {
+		t.Fatalf("unexpected indexdef: %s", idxDef)
+	}
+
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire conn: %v", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "SET enable_seqscan = off"); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+	defer conn.Exec(ctx, "RESET enable_seqscan")
+
+	rows, err := conn.Query(ctx, `
+		EXPLAIN SELECT id FROM vector_entries
+		WHERE embedding IS NOT NULL AND vector_dims(embedding) = 8
+		ORDER BY (embedding::vector(8)) <=> '[0,0,1,0,0,0,0,0]'::vector(8)
+		LIMIT 5
+	`)
+	if err != nil {
+		t.Fatalf("explain hnsw: %v", err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if !strings.Contains(plan.String(), "idx_vector_entries_embedding_hnsw_8") {
+		t.Fatalf("expected planner to use HNSW index, got plan:\n%s", plan.String())
+	}
+}
+
+func TestPostgresMultiReplicaSupervisorLease(t *testing.T) {
+	dsn := os.Getenv("CONTEXTDB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("CONTEXTDB_TEST_POSTGRES_DSN is required")
+	}
+	ctx := context.Background()
+	first := client.MustOpen(client.Options{Mode: client.ModeStandard, DSN: dsn})
+	defer first.Close()
+	second := client.MustOpen(client.Options{Mode: client.ModeStandard, DSN: dsn})
+	defer second.Close()
+
+	nsName := "pg-sup-" + uuid.NewString()[:8]
+	g1, _, _, _ := first.Stores()
+	g2, v2, _, l2 := second.Stores()
+
+	release, err := g1.(store.ReviewLeaseStore).AcquireReviewLease(ctx, "worker:consolidation:"+nsName)
+	if err != nil {
+		t.Fatalf("replica 1 lease: %v", err)
+	}
+	defer release()
+
+	reg := observe.NewRegistry()
+	sup := compact.NewSupervisor(g2, v2, l2, compact.SupervisorConfig{
+		Namespaces:            []string{nsName},
+		ConsolidationInterval: time.Minute,
+		RecallInterval:        -1,
+		CompactionInterval:    -1,
+		Registry:              reg,
+	}, nil)
+	sup.RunOnce(ctx)
+
+	var metricsBuf strings.Builder
+	reg.WritePrometheusText(&metricsBuf)
+	if !strings.Contains(metricsBuf.String(), "contextdb_worker_lease_skipped_total 1") {
+		t.Fatalf("expected replica 2 to skip leased cycle, metrics:\n%s", metricsBuf.String())
+	}
+}
+
+func TestPostgresFaultInjectionRecovery(t *testing.T) {
+	dsn := os.Getenv("CONTEXTDB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("CONTEXTDB_TEST_POSTGRES_DSN is required")
+	}
+	ctx := context.Background()
+	db := client.MustOpen(client.Options{Mode: client.ModeStandard, DSN: dsn, MaxOpenConns: 4})
+	defer db.Close()
+
+	nsName := "pg-fault-" + uuid.NewString()[:8]
+	ns := db.Namespace(nsName, namespace.ModeGeneral)
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := ns.Write(canceledCtx, client.WriteRequest{
+		Content:  "should not commit on canceled context",
+		SourceID: "fault-test",
+		Vector:   vec8(0),
+	}); err == nil {
+		t.Fatal("expected error on canceled context write")
+	}
+
+	shortCtx, shortCancel := context.WithTimeout(ctx, 1*time.Nanosecond)
+	time.Sleep(1 * time.Millisecond)
+	_, err := ns.Retrieve(shortCtx, client.RetrieveRequest{Vector: vec8(0), TopK: 5})
+	shortCancel()
+	if err == nil {
+		t.Fatal("expected timeout error on expired deadline")
+	}
+
+	written, err := ns.Write(ctx, client.WriteRequest{
+		Content:  "post-fault recovery verified",
+		SourceID: "fault-test",
+		Vector:   vec8(3),
+	})
+	if err != nil {
+		t.Fatalf("write after faults: %v", err)
+	}
+	got, err := ns.Retrieve(ctx, client.RetrieveRequest{Vector: vec8(3), TopK: 5})
+	if err != nil || len(got) != 1 || got[0].Node.ID != written.NodeID {
+		t.Fatalf("retrieve after faults failed: err=%v got=%+v", err, got)
 	}
 }

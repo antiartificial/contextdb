@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -9,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/antiartificial/contextdb/internal/buildinfo"
+	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/embedding"
 	"github.com/antiartificial/contextdb/internal/server"
 	"github.com/antiartificial/contextdb/internal/store/postgres"
@@ -93,6 +96,9 @@ func runServe(args []string) {
 	logLevel := fs.String("log-level", getenv("CONTEXTDB_LOG_LEVEL", "info"), "log level (debug, info, warn, error)")
 	logFormat := fs.String("log-format", getenv("CONTEXTDB_LOG_FORMAT", "text"), "log format (text, json)")
 	maxBodyBytes := fs.Int64("max-body-bytes", int64(parseEnvInt("CONTEXTDB_MAX_BODY_BYTES", 4<<20)), "maximum HTTP request body size in bytes")
+	rateLimitRPS := fs.Float64("rate-limit-rps", parseEnvFloat("CONTEXTDB_RATE_LIMIT_RPS", 0), "per-tenant HTTP rate limit in requests/sec (0 disables)")
+	rateLimitBurst := fs.Int("rate-limit-burst", parseEnvInt("CONTEXTDB_RATE_LIMIT_BURST", 0), "per-tenant HTTP rate limit burst size (0 defaults to 2x RPS)")
+	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "optional OpenTelemetry OTLP/HTTP trace endpoint")
 	authTokens := fs.String("auth-tokens", os.Getenv("CONTEXTDB_AUTH_TOKENS"), "JSON array of bearer tokens")
 	dedupDefault, err := parseBoolEnv("CONTEXTDB_DEDUP_WRITES", false)
 	if err != nil {
@@ -101,6 +107,7 @@ func runServe(args []string) {
 	}
 	dedupWrites := fs.Bool("dedup-writes", dedupDefault, "enable content fingerprint deduplication by default")
 	maxOpenConns := fs.Int("max-open-conns", parseEnvInt("CONTEXTDB_MAX_OPEN_CONNS", 10), "Postgres connection pool size")
+	pgHNSWDims := fs.Int("pg-hnsw-dims", parseEnvInt("CONTEXTDB_PG_HNSW_DIMS", 0), "optional Postgres pgvector HNSW index vector dimensions (0 disables)")
 	tlsCert := fs.String("tls-cert", os.Getenv("CONTEXTDB_TLS_CERT"), "TLS certificate PEM path")
 	tlsKey := fs.String("tls-key", os.Getenv("CONTEXTDB_TLS_KEY"), "TLS private key PEM path")
 	corsOrigins := fs.String("cors-origins", os.Getenv("CONTEXTDB_CORS_ORIGINS"), "comma-separated allowed CORS origins")
@@ -108,6 +115,16 @@ func runServe(args []string) {
 	embedBaseURL := fs.String("embed-base-url", os.Getenv("CONTEXTDB_EMBED_BASE_URL"), "auto-embedding endpoint base URL")
 	embedModel := fs.String("embed-model", getenv("CONTEXTDB_EMBED_MODEL", "text-embedding-3-small"), "auto-embedding model name")
 	embedDims := fs.Int("embed-dimensions", parseEnvInt("CONTEXTDB_EMBED_DIMENSIONS", 1536), "auto-embedding vector dimensions")
+	workersDefault, err := parseBoolEnv("CONTEXTDB_WORKERS_ENABLED", false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
+		os.Exit(2)
+	}
+	workersEnabled := fs.Bool("workers-enabled", workersDefault, "run background consolidation, SM-2 recall, and compaction workers inside serve")
+	workerNamespaces := fs.String("worker-namespaces", os.Getenv("CONTEXTDB_WORKER_NAMESPACES"), "comma-separated namespaces managed by background workers")
+	consolidationInterval := fs.Duration("consolidation-interval", parseEnvDuration("CONTEXTDB_CONSOLIDATION_INTERVAL", 30*time.Minute), "background consolidation interval (negative disables)")
+	recallInterval := fs.Duration("recall-interval", parseEnvDuration("CONTEXTDB_RECALL_INTERVAL", 1*time.Hour), "background SM-2 recall interval (negative disables)")
+	compactionInterval := fs.Duration("compaction-interval", parseEnvDuration("CONTEXTDB_COMPACTION_INTERVAL", 5*time.Minute), "background RAPTOR compaction interval (negative disables)")
 
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
@@ -144,29 +161,48 @@ func runServe(args []string) {
 		DSN:          *dsn,
 		Addr:         *remoteAddr,
 		AuthToken:    *remoteToken,
-		MaxOpenConns: *maxOpenConns,
-		DedupWrites:  *dedupWrites,
+		MaxOpenConns:     *maxOpenConns,
+		PostgresHNSWDims: *pgHNSWDims,
+		DedupWrites:      *dedupWrites,
 		Embedder:     embedder,
 		EmbedModel:   *embedModel,
 		Logger:       logger,
 	}
 
+	var workerCfg *compact.SupervisorConfig
+	if *workersEnabled {
+		nsList := splitComma(*workerNamespaces)
+		if len(nsList) == 0 {
+			logger.Error("CONTEXTDB_WORKERS_ENABLED requires --worker-namespaces or CONTEXTDB_WORKER_NAMESPACES")
+			os.Exit(2)
+		}
+		workerCfg = &compact.SupervisorConfig{
+			Namespaces:            nsList,
+			ConsolidationInterval: *consolidationInterval,
+			RecallInterval:        *recallInterval,
+			CompactionInterval:    *compactionInterval,
+		}
+	}
+
 	if err := runServerLifecycle(opts, server.Config{
-		GRPCAddr:     *grpcAddr,
-		RESTAddr:     *restAddr,
-		ObserveAddr:  *obsAddr,
-		AuthTokens:   *authTokens,
-		TLSCertFile:  *tlsCert,
-		TLSKeyFile:   *tlsKey,
-		CORSOrigins:  splitComma(*corsOrigins),
-		MaxBodyBytes: *maxBodyBytes,
-	}, logger); err != nil {
+		GRPCAddr:       *grpcAddr,
+		RESTAddr:       *restAddr,
+		ObserveAddr:    *obsAddr,
+		AuthTokens:     *authTokens,
+		TLSCertFile:    *tlsCert,
+		TLSKeyFile:     *tlsKey,
+		CORSOrigins:    splitComma(*corsOrigins),
+		MaxBodyBytes:   *maxBodyBytes,
+		RateLimitRPS:   *rateLimitRPS,
+		RateLimitBurst: *rateLimitBurst,
+		OTLPEndpoint:   *otlpEndpoint,
+	}, workerCfg, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func runServerLifecycle(opts client.Options, cfg server.Config, logger *slog.Logger) error {
+func runServerLifecycle(opts client.Options, cfg server.Config, workerCfg *compact.SupervisorConfig, logger *slog.Logger) error {
 	db, err := client.Open(opts)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -178,12 +214,23 @@ func runServerLifecycle(opts client.Options, cfg server.Config, logger *slog.Log
 		return fmt.Errorf("start server: %w", err)
 	}
 
+	var sup *compact.Supervisor
+	if workerCfg != nil {
+		graph, vecs, _, evlog := db.Stores()
+		sc := *workerCfg
+		sc.Registry = db.Registry()
+		sup = compact.NewSupervisor(graph, vecs, evlog, sc, logger)
+		sup.Start(context.Background())
+		logger.Info("background workers started", "namespaces", sc.Namespaces)
+	}
+
 	logger.Info("contextdb started",
 		"mode", opts.Mode,
 		"grpc", cfg.GRPCAddr,
 		"rest", cfg.RESTAddr,
 		"observe", cfg.ObserveAddr,
 		"auto_embed", opts.Embedder != nil,
+		"workers", sup != nil,
 	)
 
 	sig := make(chan os.Signal, 1)
@@ -191,6 +238,9 @@ func runServerLifecycle(opts client.Options, cfg server.Config, logger *slog.Log
 	<-sig
 
 	logger.Info("shutting down...")
+	if sup != nil {
+		sup.Stop()
+	}
 	srv.Stop()
 	return nil
 }
@@ -225,6 +275,28 @@ func newLogger(format, level string) (*slog.Logger, error) {
 	default:
 		return nil, fmt.Errorf("unsupported log format %q (expected text or json)", format)
 	}
+}
+
+func parseEnvFloat(key string, fallback float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if v, err := strconv.ParseFloat(raw, 64); err == nil {
+		return v
+	}
+	return fallback
+}
+
+func parseEnvDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(raw); err == nil {
+		return d
+	}
+	return fallback
 }
 
 func parseBoolEnv(key string, fallback bool) (bool, error) {

@@ -12,6 +12,25 @@ data:
   {{- if .Values.config.maxBodyBytes }}
   CONTEXTDB_MAX_BODY_BYTES: {{ .Values.config.maxBodyBytes | quote }}
   {{- end }}
+  {{- if gt (int .Values.config.pgHnswDims) 0 }}
+  CONTEXTDB_PG_HNSW_DIMS: {{ .Values.config.pgHnswDims | quote }}
+  {{- end }}
+  {{- if gt (float64 .Values.config.rateLimitRps) 0.0 }}
+  CONTEXTDB_RATE_LIMIT_RPS: {{ .Values.config.rateLimitRps | quote }}
+  {{- if gt (int .Values.config.rateLimitBurst) 0 }}
+  CONTEXTDB_RATE_LIMIT_BURST: {{ .Values.config.rateLimitBurst | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.config.otlpEndpoint }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otlpEndpoint | quote }}
+  {{- end }}
+  {{- if .Values.config.workers.enabled }}
+  CONTEXTDB_WORKERS_ENABLED: "true"
+  CONTEXTDB_WORKER_NAMESPACES: {{ .Values.config.workers.namespaces | quote }}
+  CONTEXTDB_CONSOLIDATION_INTERVAL: {{ .Values.config.workers.consolidationInterval | default "30m" | quote }}
+  CONTEXTDB_RECALL_INTERVAL: {{ .Values.config.workers.recallInterval | default "1h" | quote }}
+  CONTEXTDB_COMPACTION_INTERVAL: {{ .Values.config.workers.compactionInterval | default "5m" | quote }}
+  {{- end }}
   CONTEXTDB_GRPC_ADDR: {{ printf "0.0.0.0:%d" (int .Values.service.grpcPort) | quote }}
   CONTEXTDB_REST_ADDR: {{ printf "0.0.0.0:%d" (int .Values.service.restPort) | quote }}
   CONTEXTDB_OBS_ADDR: {{ printf "0.0.0.0:%d" (int .Values.service.observePort) | quote }}

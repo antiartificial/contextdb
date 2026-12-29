@@ -31,6 +31,7 @@ type Query struct {
 	Strategy         HybridStrategy
 	ScoreParams      core.ScoreParams
 	KnownAt          time.Time // transaction-time cutoff; zero defaults to now
+	PreferSummaries  bool      // boost consolidated/RAPTOR summary claims in fusion
 }
 
 // HybridStrategy controls the relative contribution of each retrieval path.
@@ -492,7 +493,11 @@ func (e *Engine) fuse(
 
 	result := make([]core.ScoredNode, 0, len(seen))
 	for _, c := range seen {
-		sn := core.ScoreNode(c.node, c.similarity, c.utility, q.ScoreParams)
+		sim := c.similarity
+		if q.PreferSummaries && (c.node.HasLabel("Summary") || c.node.HasLabel("Consolidated") || c.node.HasLabel("DerivedSummary")) {
+			sim = clamp01(sim + 0.08)
+		}
+		sn := core.ScoreNode(c.node, sim, c.utility, q.ScoreParams)
 		sn.RetrievalSource = c.source
 		if sn.Score > 0 {
 			result = append(result, sn)
