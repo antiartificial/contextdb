@@ -183,6 +183,9 @@ func (g *GraphStore) UpsertNode(_ context.Context, n core.Node) error {
 		if err := txn.Set(latestKey, data); err != nil {
 			return err
 		}
+		if err := indexNodeLexicalTxn(txn, n); err != nil {
+			return err
+		}
 		if n.Fingerprint != "" {
 			return txn.Set(fingerprintKey(n.Namespace, n.Fingerprint), []byte(n.ID.String()))
 		}
@@ -228,6 +231,9 @@ func (g *GraphStore) UpsertNodeIfVersion(_ context.Context, n core.Node, expecte
 			return err
 		}
 		if err := txn.Set(nodeLatestKey(n.Namespace, n.ID), data); err != nil {
+			return err
+		}
+		if err := indexNodeLexicalTxn(txn, n); err != nil {
 			return err
 		}
 		if n.Fingerprint != "" {
@@ -443,24 +449,33 @@ func (g *GraphStore) History(_ context.Context, ns string, id uuid.UUID) ([]core
 	return nodes, err
 }
 
+func jsonUnmarshalNode(val []byte, n *core.Node) error {
+	return json.Unmarshal(val, n)
+}
+
 func (g *GraphStore) SearchText(_ context.Context, q store.TextQuery) ([]core.ScoredNode, error) {
+	if err := g.ensureLexicalIndex(q.Namespace); err != nil {
+		return nil, err
+	}
 	var nodes []core.Node
 	err := g.db.View(func(txn *badgerdb.Txn) error {
-		prefix := nodeLatestPrefix(q.Namespace)
-		opts := badgerdb.DefaultIteratorOptions
-		opts.Prefix = prefix
-		opts.PrefetchValues = false
-		it := txn.NewIterator(opts)
-		defer it.Close()
-		var ids []uuid.UUID
-		prefixStr := string(prefix)
-		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-			rest := strings.TrimPrefix(string(it.Item().Key()), prefixStr)
-			if strings.Contains(rest, "/") {
-				continue
-			}
-			if id, err := uuid.Parse(rest); err == nil {
-				ids = append(ids, id)
+		ids, indexed := lookupLexicalCandidatesTxn(txn, q)
+		if !indexed {
+			prefix := nodeLatestPrefix(q.Namespace)
+			opts := badgerdb.DefaultIteratorOptions
+			opts.Prefix = prefix
+			opts.PrefetchValues = false
+			it := txn.NewIterator(opts)
+			defer it.Close()
+			prefixStr := string(prefix)
+			for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+				rest := strings.TrimPrefix(string(it.Item().Key()), prefixStr)
+				if strings.Contains(rest, "/") {
+					continue
+				}
+				if id, err := uuid.Parse(rest); err == nil {
+					ids = append(ids, id)
+				}
 			}
 		}
 		for _, id := range ids {

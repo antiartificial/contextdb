@@ -9,7 +9,20 @@ Get contextdb running in under a minute.
 ## Install
 
 ```bash
-go get github.com/antiartificial/contextdb@v1.0.0
+# Go library
+go get github.com/antiartificial/contextdb@v1.1.0
+
+# Homebrew CLI (macOS / Linux)
+brew install antiartificial/tap/contextdb
+
+# Python SDK
+pip install contextdb
+
+# TypeScript / Node.js SDK
+npm install contextdb
+
+# Docker image
+docker pull ghcr.io/antiartificial/contextdb:1.1.0
 ```
 
 ## Embedded mode (zero dependencies)

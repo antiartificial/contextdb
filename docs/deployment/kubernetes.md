@@ -45,6 +45,13 @@ config:
   logLevel: "info"
   logFormat: "json"
   maxBodyBytes: ""
+  pgHnswDims: 0
+  rateLimitRps: 0
+  rateLimitBurst: 0
+  otlpEndpoint: ""
+  workers:
+    enabled: false
+    namespaces: ""
 
 persistence:
   enabled: true

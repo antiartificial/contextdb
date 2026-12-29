@@ -28,14 +28,17 @@ const (
 
 // Config configures the unified server.
 type Config struct {
-	GRPCAddr     string // default: "127.0.0.1:7700"
-	RESTAddr     string // default: "127.0.0.1:7701"
-	ObserveAddr  string // default: "127.0.0.1:7702"
-	AuthTokens   string
-	TLSCertFile  string
-	TLSKeyFile   string
-	CORSOrigins  []string
-	MaxBodyBytes int64
+	GRPCAddr       string // default: "127.0.0.1:7700"
+	RESTAddr       string // default: "127.0.0.1:7701"
+	ObserveAddr    string // default: "127.0.0.1:7702"
+	AuthTokens     string
+	TLSCertFile    string
+	TLSKeyFile     string
+	CORSOrigins    []string
+	MaxBodyBytes   int64
+	RateLimitRPS   float64
+	RateLimitBurst int
+	OTLPEndpoint   string
 }
 
 func (c Config) withDefaults() Config {
@@ -65,6 +68,7 @@ type Server struct {
 	grpcServer *grpc.Server
 	restServer *http.Server
 	obsServer  *http.Server
+	tracer     *observe.Tracer
 }
 
 // New creates a new Server.
@@ -144,11 +148,13 @@ func (s *Server) Start() error {
 	}()
 
 	// REST server
+	s.tracer = observe.NewTracer(s.config.OTLPEndpoint, "contextdb")
+	limiter := NewTenantRateLimiter(s.config.RateLimitRPS, s.config.RateLimitBurst, s.reg)
 	restSvc := NewRESTServer(s.db)
 	restHandler := httpMetricsMiddleware(s.reg,
 		corsMiddleware(s.config.CORSOrigins,
 			maxBodyBytesMiddleware(s.config.MaxBodyBytes,
-				s.auth.Middleware(TenantMiddleware(restSvc.Handler())),
+				s.auth.Middleware(TenantMiddleware(tracingMiddleware(s.tracer, limiter.Middleware(restSvc.Handler())))),
 			),
 		),
 	)
@@ -299,6 +305,9 @@ func (s *Server) Stop() {
 		if s.obsServer != nil {
 			_ = s.obsServer.Close()
 		}
+	}
+	if s.tracer != nil {
+		s.tracer.Shutdown(ctx)
 	}
 	s.logger.Info("all servers stopped")
 }

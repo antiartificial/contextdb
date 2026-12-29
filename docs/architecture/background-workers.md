@@ -113,6 +113,21 @@ Nodes that are consistently retrievable (relevant to diverse queries) accumulate
 
 ---
 
+## Server-managed workers (`contextdb serve`)
+
+You can run consolidation, SM-2 active recall, and RAPTOR compaction directly inside `contextdb serve` without embedding Go code:
+
+```bash
+contextdb serve \
+  --workers-enabled \
+  --worker-namespaces "my-app,ops" \
+  --consolidation-interval 30m \
+  --recall-interval 1h \
+  --compaction-interval 5m
+```
+
+In multi-replica PostgreSQL deployments, `compact.Supervisor` acquires an exclusive per-`(worker, namespace)` advisory lease before each cycle so only one replica executes a given namespace pass at a time. Metrics (`contextdb_worker_cycles_total`, `contextdb_worker_errors_total`, `contextdb_worker_lease_skipped_total`, `contextdb_worker_cycle_duration_us`) are exported on `/metrics`.
+
 ## Worker lifecycle
 
 Both workers follow the same pattern:

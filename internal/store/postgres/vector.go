@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/antiartificial/contextdb/internal/core"
@@ -21,12 +24,38 @@ import (
 // Vectors are stored in the native pgvector embedding column for SQL cosine
 // similarity search (`<=>`) alongside raw float32 bytes for lossless export.
 type VectorIndex struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	hnswDims atomic.Int32
 }
 
 // NewVectorIndex returns a VectorIndex backed by the given connection pool.
 func NewVectorIndex(pool *pgxpool.Pool) *VectorIndex {
 	return &VectorIndex{pool: pool}
+}
+
+// EnsureHNSWIndex creates a concurrent partial expression HNSW cosine index on
+// vector_entries.embedding for vectors of the given fixed dimensionality (1..2000)
+// and enables the matching expression query path in Search.
+func (v *VectorIndex) EnsureHNSWIndex(ctx context.Context, dims int) error {
+	if dims <= 0 || dims > 2000 {
+		return fmt.Errorf("pgvector HNSW dimensions must be between 1 and 2000, got %d", dims)
+	}
+	stmt := fmt.Sprintf(`
+		CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vector_entries_embedding_hnsw_%d
+		ON vector_entries
+		USING hnsw ((embedding::vector(%d)) public.vector_cosine_ops)
+		WHERE embedding IS NOT NULL AND vector_dims(embedding) = %d
+	`, dims, dims, dims)
+	if _, err := v.pool.Exec(ctx, stmt); err != nil {
+		return fmt.Errorf("create pgvector HNSW index (dim=%d): %w", dims, err)
+	}
+	v.hnswDims.Store(int32(dims))
+	return nil
+}
+
+// HNSWDims returns the configured fixed dimension for the partial HNSW index (0 if disabled).
+func (v *VectorIndex) HNSWDims() int {
+	return int(v.hnswDims.Load())
 }
 
 func (v *VectorIndex) Index(ctx context.Context, entry core.VectorEntry) error {
@@ -126,9 +155,39 @@ func (v *VectorIndex) Search(ctx context.Context, q store.VectorQuery) ([]core.S
 	}
 	var candidates []candidate
 
-	// Primary path: push cosine similarity and top-K ranking into PostgreSQL
-	// using pgvector's <=> operator so large namespaces do not stream all rows.
-	rows, err := v.pool.Query(ctx, `
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if hnswDim := int(v.hnswDims.Load()); hnswDim > 0 && hnswDim == len(q.Vector) {
+		querySQL := fmt.Sprintf(`
+		SELECT ve.id, ve.namespace, ve.node_id, ve.text, ve.model_id, ve.created_at,
+		       (1.0 - ((ve.embedding::vector(%d)) <=> $2::vector(%d))) AS similarity,
+		       n.id, n.namespace, n.labels, n.properties, n.model_id, n.fingerprint, n.valid_from, n.valid_until, n.tx_time, n.confidence, n.version
+		FROM vector_entries ve
+		LEFT JOIN LATERAL (
+			SELECT * FROM nodes
+			WHERE namespace = ve.namespace AND id = ve.node_id
+			ORDER BY version DESC LIMIT 1
+		) n ON TRUE
+		WHERE ve.namespace = $1
+		  AND ve.embedding IS NOT NULL
+		  AND vector_dims(ve.embedding) = %d
+		  AND (
+			$3::boolean
+			OR n.id IS NULL
+			OR (
+				n.valid_from <= $4
+				AND (n.valid_until IS NULL OR n.valid_until > $4)
+				AND (cardinality($5::text[]) = 0 OR n.labels @> $5::text[])
+			)
+		  )
+		ORDER BY (ve.embedding::vector(%d)) <=> $2::vector(%d) ASC
+		LIMIT $6
+	`, hnswDim, hnswDim, hnswDim, hnswDim, hnswDim)
+		rows, err = v.pool.Query(ctx, querySQL, q.Namespace, qVecStr, skipCurrentFilter, asOf, labels, topK)
+	} else {
+		rows, err = v.pool.Query(ctx, `
 		SELECT ve.id, ve.namespace, ve.node_id, ve.text, ve.model_id, ve.created_at,
 		       (1.0 - (ve.embedding <=> $2::vector)) AS similarity,
 		       n.id, n.namespace, n.labels, n.properties, n.model_id, n.fingerprint, n.valid_from, n.valid_until, n.tx_time, n.confidence, n.version
@@ -153,6 +212,7 @@ func (v *VectorIndex) Search(ctx context.Context, q store.VectorQuery) ([]core.S
 		ORDER BY ve.embedding <=> $2::vector ASC
 		LIMIT $7
 	`, q.Namespace, qVecStr, len(q.Vector), skipCurrentFilter, asOf, labels, topK)
+	}
 	if err != nil {
 		return nil, err
 	}

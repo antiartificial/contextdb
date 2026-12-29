@@ -76,6 +76,7 @@ jobs:
             rm "$out"
           done
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          bash scripts/render-homebrew-formula.sh "${GITHUB_REF_NAME}" dist/SHA256SUMS > dist/contextdb.rb
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -84,6 +85,22 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
+            dist/contextdb.rb
+
+      - name: Update Homebrew tap (when configured)
+        if: secrets.HOMEBREW_TAP_TOKEN != ''
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'antiartificial/homebrew-tap' }}
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
+          mkdir -p tap/Formula
+          cp dist/contextdb.rb tap/Formula/contextdb.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/contextdb.rb
+          git diff --cached --quiet || (git commit -m "contextdb ${GITHUB_REF_NAME}" && git push origin HEAD)
 
   docker:
     needs: verify

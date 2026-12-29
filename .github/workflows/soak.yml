@@ -1,0 +1,54 @@
+name: soak
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  badger-soak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.25"
+          cache: true
+      - name: Run Badger durability and race soak
+        run: go test -race -count=5 ./internal/store/badger ./internal/compact ./internal/ingest ./internal/retrieval
+
+  postgres-soak:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: contextdb
+          POSTGRES_USER: contextdb
+          POSTGRES_PASSWORD: contextdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U contextdb -d contextdb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.25"
+          cache: true
+      - name: Run Postgres integration, HNSW, and fault-injection soak
+        env:
+          CONTEXTDB_TEST_POSTGRES_DSN: postgres://contextdb:contextdb@127.0.0.1:5432/contextdb?sslmode=disable
+        run: |
+          go test -race -tags=integration -count=3 ./internal/store/postgres -run TestPostgres
+          go test -race -tags=integration -count=3 ./pkg/client -run TestPostgres
+          go test -race -count=2 ./bench -run TestV1SourcedEvalSuite
