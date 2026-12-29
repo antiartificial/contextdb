@@ -1,8 +1,11 @@
 package ingest
 
 import (
+	"sync"
 	"time"
 )
+
+const maxRecordedAnomalySignals = 1000
 
 // AnomalySignal represents an anomalous pattern detected during ingestion.
 type AnomalySignal struct {
@@ -14,11 +17,8 @@ type AnomalySignal struct {
 }
 
 // WriteRateDetector monitors ingestion write rates per source for anomalies.
-// It complements the source-level AnomalyDetector in consensus.go, which
-// operates on credibility history snapshots. WriteRateDetector operates on
-// real-time write counts within a sliding one-second window.
 type WriteRateDetector struct {
-	// Track write rates per source per second
+	mu          sync.Mutex
 	sourceRates map[string]int64
 	lastReset   time.Time
 	signals     []AnomalySignal
@@ -35,6 +35,9 @@ func NewWriteRateDetector() *WriteRateDetector {
 // RecordWrite records a write from a source and checks for anomalies.
 // Returns a non-nil AnomalySignal when a source_burst pattern is detected.
 func (d *WriteRateDetector) RecordWrite(ns, sourceID string) *AnomalySignal {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	now := time.Now()
 	if now.Sub(d.lastReset) > time.Second {
 		d.sourceRates = make(map[string]int64)
@@ -45,7 +48,6 @@ func (d *WriteRateDetector) RecordWrite(ns, sourceID string) *AnomalySignal {
 	d.sourceRates[key]++
 	rate := d.sourceRates[key]
 
-	// Flag if a source writes > 50 times per second
 	if rate > 50 {
 		sig := &AnomalySignal{
 			Namespace:  ns,
@@ -54,13 +56,20 @@ func (d *WriteRateDetector) RecordWrite(ns, sourceID string) *AnomalySignal {
 			Severity:   min(float64(rate)/100.0, 1.0),
 			DetectedAt: now,
 		}
+		if len(d.signals) >= maxRecordedAnomalySignals {
+			d.signals = d.signals[1:]
+		}
 		d.signals = append(d.signals, *sig)
 		return sig
 	}
 	return nil
 }
 
-// Signals returns all recorded anomaly signals.
+// Signals returns a copy of recorded anomaly signals.
 func (d *WriteRateDetector) Signals() []AnomalySignal {
-	return d.signals
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]AnomalySignal, len(d.signals))
+	copy(out, d.signals)
+	return out
 }

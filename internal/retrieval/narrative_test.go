@@ -158,12 +158,12 @@ func TestExplain_ProvenanceChain(t *testing.T) {
 	is.NoErr(graph.UpsertNode(ctx, derived))
 	is.NoErr(graph.UpsertNode(ctx, parent))
 
-	// parent --derives_from--> derived  (parent is the provenance source)
+	// Canonical derives_from: derived --derives_from--> parent (Src=derived, Dst=source)
 	is.NoErr(graph.UpsertEdge(ctx, core.Edge{
 		ID:        uuid.New(),
 		Namespace: narrativeNS,
-		Src:       parent.ID,
-		Dst:       derived.ID,
+		Src:       derived.ID,
+		Dst:       parent.ID,
 		Type:      core.EdgeDerivedFrom,
 		Weight:    1.0,
 		ValidFrom: now,

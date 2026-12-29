@@ -30,8 +30,16 @@ type HealthScore struct {
 func ComputeHealth(ctx context.Context, graph store.GraphStore, ns string) (*HealthScore, error) {
 	now := time.Now()
 
-	// Get all currently valid nodes
-	allNodes, err := graph.ValidAt(ctx, ns, now, nil)
+	type nodeIterator interface {
+		AllNodes(ctx context.Context, ns string) ([]core.Node, error)
+	}
+	var allNodes []core.Node
+	var err error
+	if ni, ok := graph.(nodeIterator); ok {
+		allNodes, err = ni.AllNodes(ctx, ns)
+	} else {
+		allNodes, err = graph.ValidAt(ctx, ns, now, nil)
+	}
 	if err != nil {
 		return nil, err
 	}

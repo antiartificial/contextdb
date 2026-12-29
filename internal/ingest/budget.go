@@ -33,12 +33,12 @@ func (t *ConflictBudgetTracker) Allow(ns string, limit int) bool {
 	}
 
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	c, ok := t.counters[ns]
 	if !ok {
 		c = &budgetCounter{limit: limit, resetAt: time.Now().Add(time.Second)}
 		t.counters[ns] = c
 	}
-	t.mu.Unlock()
 
 	now := time.Now()
 	if now.After(c.resetAt) {

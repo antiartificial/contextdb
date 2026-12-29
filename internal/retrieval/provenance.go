@@ -22,13 +22,19 @@ func ComputeProvenanceDepth(ctx context.Context, graph store.GraphStore, ns stri
 	}
 
 	currentID := nodeID
+	visited := map[uuid.UUID]bool{nodeID: true}
 	for depth := 0; depth < maxDepth; depth++ {
-		edges, err := graph.EdgesTo(ctx, ns, currentID, []string{core.EdgeDerivedFrom})
+		// Canonical EdgeDerivedFrom direction: Src=derived -> Dst=source.
+		edges, err := graph.EdgesFrom(ctx, ns, currentID, []string{core.EdgeDerivedFrom})
 		if err != nil || len(edges) == 0 {
 			return depth
 		}
-		// Follow the first derives_from edge (primary provenance chain).
-		currentID = edges[0].Src
+		nextID := edges[0].Dst
+		if visited[nextID] {
+			return depth
+		}
+		visited[nextID] = true
+		currentID = nextID
 	}
 	return maxDepth
 }

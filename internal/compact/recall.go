@@ -7,8 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/store"
 )
@@ -178,24 +176,13 @@ func (w *RecallWorker) processCycle(ctx context.Context, ns string) error {
 // findDueMemories scans for nodes with due SM-2 review dates.
 // Uses graph walk to find candidate memories, then filters by SM-2 state.
 func (w *RecallWorker) findDueMemories(ctx context.Context, ns string, now time.Time) ([]core.Node, error) {
-	// Get all nodes in namespace - in production this would use a more
-	// targeted query. For now, walk from a nil seed to get all nodes.
 	var allNodes []core.Node
-
-	// Try to get nodes via graph walk with high depth
 	if w.graph != nil {
-		// Get a sample of recent nodes by walking with empty seeds
-		// This is a simplified approach - production would use a proper query
-		walked, err := w.graph.Walk(ctx, store.WalkQuery{
-			Namespace: ns,
-			SeedIDs:   []uuid.UUID{},
-			MaxDepth:  5,
-			Strategy:  store.StrategyBFS,
-			AsOf:      now,
-		})
-		if err == nil {
-			allNodes = walked
+		nodes, err := w.graph.ValidAt(ctx, ns, now, nil)
+		if err != nil {
+			return nil, err
 		}
+		allNodes = nodes
 	}
 
 	// Filter for nodes with SM-2 data that are due

@@ -139,7 +139,8 @@ func requiredPermission(r *http.Request) Permission {
 		strings.Contains(p, "/acquisition/execute") ||
 		strings.Contains(p, "/acquisition/review/") ||
 		strings.Contains(p, "/review/worker/") ||
-		strings.Contains(p, "/recovery/") {
+		strings.Contains(p, "/recovery/") ||
+		strings.Contains(p, "/gdpr/") {
 		return PermAdmin
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {

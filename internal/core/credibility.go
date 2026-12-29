@@ -2,6 +2,7 @@ package core
 
 import (
 	"math"
+	"math/rand/v2"
 	"time"
 )
 
@@ -155,6 +156,9 @@ func (s *Source) ThompsonSample() float64 {
 
 		// Box-Muller transform for normal sample
 		u1 := randFloat()
+		if u1 < 1e-15 {
+			u1 = 1e-15
+		}
 		u2 := randFloat()
 		z := math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2)
 
@@ -175,15 +179,13 @@ func (s *Source) ThompsonSample() float64 {
 	return x / (x + y)
 }
 
-// randFloat returns a pseudo-random float in [0, 1).
-// Uses a simple xorshift* for reproducibility (not crypto-secure).
-var rngState uint64 = uint64(time.Now().UnixNano())
-
+// randFloat returns a goroutine-safe pseudo-random float in (0, 1).
 func randFloat() float64 {
-	rngState ^= rngState >> 12
-	rngState ^= rngState << 25
-	rngState ^= rngState >> 27
-	return float64(rngState>>11) / (1 << 53)
+	v := rand.Float64()
+	if v < 1e-15 {
+		return 1e-15
+	}
+	return v
 }
 
 // randGamma returns a gamma-distributed sample using Marsaglia-Tsang method.

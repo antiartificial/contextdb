@@ -297,9 +297,8 @@ func TestGDPRProcessor_EffectiveAt(t *testing.T) {
 		EffectiveAt: time.Now(),
 	})
 	is.NoErr(err)
-	// Only the pastNode should have been retracted.
-	is.Equal(report.NodesRetracted, 1)
-	is.Equal(report.NodeIDs[0], pastNode.ID)
+	// GDPR erasure removes all nodes belonging to the source, including future-valid ones.
+	is.Equal(report.NodesRetracted, 2)
 }
 
 // ---------------------------------------------------------------------------

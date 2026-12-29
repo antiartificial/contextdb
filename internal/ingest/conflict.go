@@ -93,11 +93,15 @@ func (d *ConflictDetector) Detect(ctx context.Context, candidate core.Node, near
 			continue
 		}
 
-		// Decay the contradicted node's confidence based on the strength
-		// of the contradiction and the candidate's own confidence
+		// Hydrate latest graph node before decaying confidence so stale vector-cached
+		// properties never overwrite newer graph versions.
+		target := nn.Node
+		if live, err := d.graph.GetNode(ctx, candidate.Namespace, nn.Node.ID); err == nil && live != nil {
+			target = *live
+		}
 		decay := weight * candidate.Confidence * 0.3 // max 30% reduction per contradiction
-		nn.Node.Confidence = max(0.1, nn.Node.Confidence-decay)
-		if err := d.graph.UpsertNode(ctx, nn.Node); err != nil {
+		target.Confidence = max(0.1, target.Confidence-decay)
+		if err := d.graph.UpsertNode(ctx, target); err != nil {
 			// Non-fatal — the edge was already created
 			_ = err
 		}

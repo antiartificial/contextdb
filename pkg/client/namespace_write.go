@@ -50,9 +50,16 @@ type WriteRequest struct {
 	// Defaults to time.Now() if zero.
 	ValidFrom time.Time
 
+	// ValidUntil is an optional expiration timestamp for time-bounded facts.
+	ValidUntil *time.Time
+
 	// MemType sets the memory type for decay rate selection.
 	// Only meaningful for agent-memory namespaces.
 	MemType core.MemoryType
+
+	// EpistemicType optionally records the claim epistemic classification
+	// (e.g. "fact", "inference", "opinion", "observation").
+	EpistemicType string
 
 	// DependsOn lists node IDs that must be written before this request.
 	// Used by WriteBatchOrdered to determine write order. Each UUID should
@@ -178,22 +185,30 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		validFrom = time.Now()
 	}
 
-	// Set confidence
+	// Set confidence. Default writes inherit the source's effective credibility
+	// directly rather than squaring it with decision.ConfidenceMultiplier.
+	explicitConfidence := req.Confidence > 0
 	confidence := req.Confidence
-	if confidence == 0 {
+	if !explicitConfidence {
 		confidence = src.EffectiveCredibility()
 	}
 
 	// Build candidate node
-	props := req.Properties
-	if props == nil {
-		props = make(map[string]any)
+	props := make(map[string]any, len(req.Properties)+4)
+	for k, v := range req.Properties {
+		props[k] = v
 	}
 	if req.Content != "" {
 		props["text"] = req.Content
 	}
 	if req.SourceID != "" {
 		props["source_id"] = req.SourceID
+	}
+	if req.MemType != "" {
+		props["mem_type"] = string(req.MemType)
+	}
+	if req.EpistemicType != "" {
+		props["epistemic_type"] = req.EpistemicType
 	}
 
 	nodeID := req.NodeID
@@ -214,6 +229,7 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		Fingerprint: fingerprint,
 		Confidence:  confidence,
 		ValidFrom:   validFrom,
+		ValidUntil:  req.ValidUntil,
 		TxTime:      time.Now(),
 	}
 
@@ -273,8 +289,13 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		return WriteResult{Admitted: false, Reason: decision.Reason}, nil
 	}
 
-	// Apply confidence multiplier
-	candidate.Confidence = confidence * decision.ConfidenceMultiplier
+	// Apply confidence multiplier only to caller-supplied confidence; default
+	// writes already start at src.EffectiveCredibility().
+	if explicitConfidence {
+		candidate.Confidence = confidence * decision.ConfidenceMultiplier
+	} else {
+		candidate.Confidence = confidence
+	}
 
 	// Persist a durable intent before changing either store. The fixed vector
 	// entry ID makes replay idempotent for indexes that replace by entry ID.

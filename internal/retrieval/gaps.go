@@ -131,15 +131,18 @@ func (d *GapDetector) DetectGaps(ctx context.Context, ns string, q GapQuery) ([]
 			var avgSim, avgConf float64
 			var newestAge time.Duration
 
-			for _, r := range results {
+			for i, r := range results {
 				avgSim += r.SimilarityScore
 				conf := r.ConfidenceScore
+				if conf == 0 {
+					conf = r.Node.Confidence
+				}
 				if conf == 0 {
 					conf = 0.5
 				}
 				avgConf += conf
 				age := now.Sub(r.Node.ValidFrom)
-				if age > newestAge {
+				if i == 0 || age < newestAge {
 					newestAge = age
 				}
 			}

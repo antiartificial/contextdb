@@ -170,8 +170,8 @@ func (r *ConsensusResolver) collectAssertions(ctx context.Context, claimID uuid.
 	var assertions []ClaimAssertion
 
 	for _, edge := range edges {
-		// Skip non-assertion edges
-		if edge.Type != "asserts" && edge.Type != "contradicts" {
+		// Accept canonical supports/contradicts edges plus legacy "asserts".
+		if edge.Type != "asserts" && edge.Type != core.EdgeSupports && edge.Type != core.EdgeContradicts {
 			continue
 		}
 
@@ -242,8 +242,12 @@ func (r *ConsensusResolver) PropagateCredibilityFeedback(ctx context.Context, cl
 		weight := truth.Confidence
 
 		// Get the source node to find its associated source record
-		srcNode, err := r.graph.GetNode(ctx, "", assertion.SourceID)
-		if err != nil {
+		ns := r.Namespace
+		if ns == "" {
+			ns = "default"
+		}
+		srcNode, err := r.graph.GetNode(ctx, ns, assertion.SourceID)
+		if err != nil || srcNode == nil {
 			continue
 		}
 
@@ -397,7 +401,7 @@ func (ad *AnomalyDetector) checkCredibilityDrop(s core.Source, history []Credibi
 }
 
 func (ad *AnomalyDetector) checkActivityBurst(s core.Source, history []CredibilitySnapshot) *SourceAnomaly {
-	if len(history) < 3 {
+	if len(history) < 4 {
 		return nil
 	}
 

@@ -61,53 +61,80 @@ func (p *GDPRProcessor) ProcessErasure(ctx context.Context, req ErasureRequest) 
 		SourceID:    req.SourceID,
 	}
 
-	// Step 1: Find all nodes from this source.
-	nodes, err := p.graph.ValidAt(ctx, req.Namespace, req.EffectiveAt, nil)
+	// Step 1: Find all nodes (including expired/future versions) from this source.
+	type nodeIterator interface {
+		AllNodes(ctx context.Context, ns string) ([]core.Node, error)
+	}
+	var nodes []core.Node
+	var err error
+	if ni, ok := p.graph.(nodeIterator); ok {
+		nodes, err = ni.AllNodes(ctx, req.Namespace)
+	} else {
+		nodes, err = p.graph.ValidAt(ctx, req.Namespace, req.EffectiveAt, nil)
+	}
 	if err != nil {
 		return report, fmt.Errorf("gdpr: find nodes: %w", err)
 	}
 
-	var targetNodes []uuid.UUID
+	var targetNodes []core.Node
 	for _, n := range nodes {
 		sid, ok := n.Properties["source_id"].(string)
 		if !ok || sid != req.SourceID {
 			continue
 		}
-		targetNodes = append(targetNodes, n.ID)
+		targetNodes = append(targetNodes, n)
 	}
 
-	// Step 2: Retract all target nodes.
+	// Step 2: Scrub PII and retract all target nodes.
 	reason := fmt.Sprintf("GDPR erasure request: %s", req.Reason)
-	for _, nodeID := range targetNodes {
-		if err := p.graph.RetractNode(ctx, req.Namespace, nodeID, reason, req.EffectiveAt); err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("retract %s: %v", nodeID, err))
+	for _, node := range targetNodes {
+		scrubbed := node
+		scrubbed.Properties = map[string]any{
+			"erased":    true,
+			"erased_at": req.EffectiveAt.UTC().Format(time.RFC3339),
+		}
+		scrubbed.Vector = nil
+		scrubbed.Fingerprint = ""
+		scrubbed.TxTime = req.EffectiveAt
+		if err := p.graph.UpsertNode(ctx, scrubbed); err != nil {
+			report.Errors = append(report.Errors, fmt.Sprintf("scrub %s: %v", node.ID, err))
+		}
+		if err := p.graph.RetractNode(ctx, req.Namespace, node.ID, reason, req.EffectiveAt); err != nil {
+			report.Errors = append(report.Errors, fmt.Sprintf("retract %s: %v", node.ID, err))
 			continue
 		}
 		report.NodesRetracted++
-		report.NodeIDs = append(report.NodeIDs, nodeID)
+		report.NodeIDs = append(report.NodeIDs, node.ID)
 	}
 
-	// Step 3: Delete vector embeddings.
+	// Step 3: Delete vector embeddings by NodeID (not random VectorEntry.ID).
 	if p.vecs != nil {
-		for _, nodeID := range targetNodes {
-			if err := p.vecs.Delete(ctx, req.Namespace, nodeID); err != nil {
-				report.Errors = append(report.Errors, fmt.Sprintf("delete vector %s: %v", nodeID, err))
+		type nodeVectorDeleter interface {
+			DeleteByNodeID(ctx context.Context, ns string, nodeID uuid.UUID) (int, error)
+		}
+		for _, node := range targetNodes {
+			if deleter, ok := p.vecs.(nodeVectorDeleter); ok {
+				deleted, err := deleter.DeleteByNodeID(ctx, req.Namespace, node.ID)
+				if err != nil {
+					report.Errors = append(report.Errors, fmt.Sprintf("delete vector %s: %v", node.ID, err))
+					continue
+				}
+				report.VectorsDeleted += deleted
+				continue
+			}
+			if err := p.vecs.Delete(ctx, req.Namespace, node.ID); err != nil {
+				report.Errors = append(report.Errors, fmt.Sprintf("delete vector %s: %v", node.ID, err))
 				continue
 			}
 			report.VectorsDeleted++
 		}
 	}
 
-	// Build a set of target node IDs for fast lookup.
-	targetSet := make(map[uuid.UUID]bool, len(targetNodes))
-	for _, id := range targetNodes {
-		targetSet[id] = true
-	}
-
 	// Step 4: Invalidate edges from/to target nodes.
 	// Skip "retracted" self-edges that RetractNode itself created — those are
 	// internal audit markers and are not subject to separate invalidation.
-	for _, nodeID := range targetNodes {
+	for _, node := range targetNodes {
+		nodeID := node.ID
 		edges, err := p.graph.GetEdges(ctx, req.Namespace, nodeID)
 		if err != nil {
 			continue

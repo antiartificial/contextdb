@@ -173,27 +173,27 @@ func (f *NarrativeFormatter) buildAudit(ctx context.Context, ns string, nodeID u
 		}
 	}
 
-	// Walk provenance chain (derives_from), up to 10 hops.
+	// Walk provenance chain (canonical derives_from: Src=derived -> Dst=source), up to 10 hops.
 	currentID := nodeID
 	visited := map[uuid.UUID]bool{nodeID: true}
 	for i := 0; i < 10; i++ {
-		edges, err := f.graph.EdgesTo(ctx, ns, currentID, []string{core.EdgeDerivedFrom})
+		edges, err := f.graph.EdgesFrom(ctx, ns, currentID, []string{core.EdgeDerivedFrom})
 		if err != nil || len(edges) == 0 {
 			break
 		}
 		e := edges[0]
-		if visited[e.Src] {
+		if visited[e.Dst] {
 			break
 		}
-		visited[e.Src] = true
-		n, err := f.graph.GetNode(ctx, ns, e.Src)
+		visited[e.Dst] = true
+		n, err := f.graph.GetNode(ctx, ns, e.Dst)
 		if err != nil || n == nil {
 			break
 		}
 		audit.provenanceChain = append(audit.provenanceChain, narrativeEvidence{
 			node: *n, relation: core.EdgeDerivedFrom,
 		})
-		currentID = e.Src
+		currentID = e.Dst
 	}
 
 	// Confidence history from version history.

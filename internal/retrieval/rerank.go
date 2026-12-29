@@ -45,10 +45,7 @@ func (r *LLMReranker) Rerank(ctx context.Context, query string, candidates []cor
 	sb.WriteString("Format: comma-separated numbers (e.g., 3,1,5,2,4)\n\n")
 
 	for i, c := range candidates {
-		text := ""
-		if t, ok := c.Properties["text"].(string); ok {
-			text = t
-		}
+		text := core.NodeText(c)
 		if len(text) > 200 {
 			text = text[:200] + "..."
 		}
@@ -65,8 +62,7 @@ func (r *LLMReranker) Rerank(ctx context.Context, query string, candidates []cor
 		MaxTokens:   100,
 	})
 	if err != nil {
-		// Fallback: return candidates in original order
-		return fallbackRerank(candidates, topK), nil
+		return nil, fmt.Errorf("llm rerank: %w", err)
 	}
 
 	ranking := parseRanking(resp.Content, len(candidates))

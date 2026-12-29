@@ -40,7 +40,10 @@ func (s *RESTServer) Handler() http.Handler {
 
 	// POST /v1/namespaces/{ns}/retrieve
 	mux.HandleFunc("POST /v1/namespaces/{ns}/retrieve", s.handleRetrieve)
+	mux.HandleFunc("POST /v1/namespaces/{ns}/query", s.handleDSLQuery)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/rank/explain", s.handleExplainRank)
+	mux.HandleFunc("GET /v1/namespaces/{ns}/belief-diff", s.handleBeliefDiff)
+	mux.HandleFunc("POST /v1/namespaces/{ns}/gdpr/erase", s.handleGDPRErase)
 
 	// POST /v1/namespaces/{ns}/ingest
 	mux.HandleFunc("POST /v1/namespaces/{ns}/ingest", s.handleIngest)

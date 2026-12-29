@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 // OpenAI is an OpenAI-compatible HTTP embedder. Works with OpenAI,
@@ -39,7 +40,7 @@ func NewOpenAI(baseURL, apiKey, model string, dimensions int, opts ...OpenAIOpti
 		apiKey:     apiKey,
 		model:      model,
 		dimensions: dimensions,
-		httpClient: &http.Client{},
+		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 	for _, o := range opts {
 		o(e)
@@ -86,16 +87,24 @@ func (e *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error)
 
 	var embedResp struct {
 		Data []struct {
+			Index     int       `json:"index"`
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &embedResp); err != nil {
 		return nil, fmt.Errorf("unmarshal response: %w", err)
 	}
+	if len(embedResp.Data) != len(texts) {
+		return nil, fmt.Errorf("embed API returned %d vectors for %d inputs", len(embedResp.Data), len(texts))
+	}
 
-	vectors := make([][]float32, len(embedResp.Data))
+	vectors := make([][]float32, len(texts))
 	for i, d := range embedResp.Data {
-		vectors[i] = d.Embedding
+		idx := d.Index
+		if idx < 0 || idx >= len(texts) || vectors[idx] != nil {
+			idx = i
+		}
+		vectors[idx] = d.Embedding
 	}
 	return vectors, nil
 }

@@ -34,6 +34,9 @@ func fillBins(predictions []PredictionOutcome, bins int) []calibrationBin {
 	buckets := make([]calibrationBin, bins)
 	for _, p := range predictions {
 		idx := int(p.Predicted * float64(bins))
+		if idx < 0 {
+			idx = 0
+		}
 		if idx >= bins {
 			idx = bins - 1
 		}
