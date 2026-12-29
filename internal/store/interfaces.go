@@ -194,6 +194,13 @@ type EventLog interface {
 	SinceAll(ctx context.Context, ns string, after time.Time) ([]Event, error)
 }
 
+// EventLookup is optionally implemented by EventLog backends to support
+// indexed point lookups without scanning an entire namespace log.
+type EventLookup interface {
+	HasEvent(ctx context.Context, ns string, id uuid.UUID) (bool, error)
+	WriteIntentEvents(ctx context.Context, ns string, operationID uuid.UUID) ([]Event, error)
+}
+
 // EventType enumerates the kinds of writes recorded in the event log.
 type EventType string
 

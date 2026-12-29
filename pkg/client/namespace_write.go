@@ -236,7 +236,7 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 	// Quick ANN scan for near-duplicate detection, hydrated against live graph
 	// state so retracted or expired nodes never trigger false duplicate blocks.
 	var nearest []core.ScoredNode
-	if len(req.Vector) > 0 {
+	if len(req.Vector) > 0 && !req.SkipDedup {
 		now := time.Now()
 		rawNearest, err := h.db.vecs.Search(ctx, store.VectorQuery{
 			Namespace: h.cfg.ID,

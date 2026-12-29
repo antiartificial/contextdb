@@ -152,6 +152,7 @@ type retrieveRequest struct {
 	KnownAt          *time.Time   `json:"known_at,omitempty"`
 	IncludeSourceIDs []string     `json:"include_source_ids,omitempty"`
 	ExcludeSourceIDs []string     `json:"exclude_source_ids,omitempty"`
+	MaxTokens        int          `json:"max_tokens,omitempty"`
 }
 
 type retractSourceRequest struct {
@@ -180,7 +181,12 @@ type explainRankRequest struct {
 }
 
 type retrieveResponse struct {
-	Results []scoredNodeResponse `json:"results"`
+	Results        []scoredNodeResponse `json:"results"`
+	TokenBudget    int                  `json:"token_budget,omitempty"`
+	TokensUsed     int                  `json:"tokens_used,omitempty"`
+	CountingMethod string               `json:"counting_method,omitempty"`
+	OmittedCount   int                  `json:"omitted_count,omitempty"`
+	Truncated      bool                 `json:"truncated,omitempty"`
 }
 
 type scoredNodeResponse struct {
@@ -528,7 +534,7 @@ func (s *RESTServer) handleRetrieve(w http.ResponseWriter, r *http.Request) {
 		knownAt = *req.KnownAt
 	}
 
-	results, err := h.Retrieve(r.Context(), client.RetrieveRequest{
+	clientReq := client.RetrieveRequest{
 		Vector:           req.Vector,
 		Vectors:          req.Vectors,
 		Text:             req.Text,
@@ -543,7 +549,31 @@ func (s *RESTServer) handleRetrieve(w http.ResponseWriter, r *http.Request) {
 		KnownAt:          knownAt,
 		IncludeSourceIDs: req.IncludeSourceIDs,
 		ExcludeSourceIDs: req.ExcludeSourceIDs,
-	})
+		MaxTokens:        req.MaxTokens,
+	}
+
+	if req.MaxTokens > 0 {
+		budgeted, err := h.RetrieveBudgeted(r.Context(), clientReq)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		resp := retrieveResponse{
+			Results:        make([]scoredNodeResponse, len(budgeted.Results)),
+			TokenBudget:    budgeted.TokenBudget,
+			TokensUsed:     budgeted.TokensUsed,
+			CountingMethod: budgeted.CountingMethod,
+			OmittedCount:   budgeted.OmittedCount,
+			Truncated:      budgeted.Truncated,
+		}
+		for i, item := range budgeted.Results {
+			resp.Results[i] = newScoredNodeResponse(item)
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	results, err := h.Retrieve(r.Context(), clientReq)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return

@@ -129,9 +129,13 @@ func (r *Runner) Run(ctx context.Context, suite *Suite) (*Report, error) {
 			Vector:     doc.Vector,
 			ModelID:    "mteb-synthetic",
 			Confidence: 0.85,
+			SkipDedup:  true,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("mteb: ingest doc %s: %w", doc.ID, err)
+		}
+		if !result.Admitted {
+			return nil, fmt.Errorf("mteb: doc %s was not admitted: %s", doc.ID, result.Reason)
 		}
 		docNodeIDs[doc.ID] = result.NodeID.String()
 	}
@@ -142,6 +146,7 @@ func (r *Runner) Run(ctx context.Context, suite *Suite) (*Report, error) {
 		start := time.Now()
 		retrieved, err := ns.Retrieve(ctx, client.RetrieveRequest{
 			Vector: q.Vector,
+			Text:   q.Text,
 			TopK:   r.Config.TopK,
 		})
 		latency := time.Since(start)
@@ -377,7 +382,7 @@ func BuildRetrievalSuite() *Suite {
 	for _, cl := range clusters {
 		texts := docTexts[cl.name]
 		for i := 0; i < cl.numDocs && i < len(texts); i++ {
-			vec := makeClusterVec(dim, cl.baseDim, i, 0.85, 0.15)
+			vec := makeClusterVec(dim, cl.baseDim, i, 0.78, 0.45)
 			docs = append(docs, Document{
 				ID:      fmt.Sprintf("doc-%s-%d", cl.name, i),
 				Text:    texts[i],

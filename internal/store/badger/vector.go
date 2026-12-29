@@ -348,7 +348,13 @@ func newHNSWGraph() *hnswGraph {
 
 func (g *hnswGraph) randomLevel() int {
 	r := rand.Float64()
+	if r <= 0 {
+		r = 1e-12
+	}
 	level := int(-math.Log(r) * g.levelMult)
+	if level < 0 {
+		level = 0
+	}
 	if level > 20 {
 		level = 20
 	}
@@ -356,6 +362,9 @@ func (g *hnswGraph) randomLevel() int {
 }
 
 func (g *hnswGraph) insert(id uuid.UUID, nodeID *uuid.UUID, vector []float32, cfg HNSWConfig) {
+	if _, exists := g.nodes[id]; exists {
+		g.remove(id)
+	}
 	level := g.randomLevel()
 	node := &hnswNode{
 		id:      id,
@@ -427,11 +436,22 @@ func (g *hnswGraph) remove(id uuid.UUID) {
 
 	delete(g.nodes, id)
 
-	// update entry point if needed
-	if g.entryPoint == id && len(g.nodes) > 0 {
+	// Recompute entry point and maxLevel so searches always start at a valid top-level node.
+	if len(g.nodes) == 0 {
+		g.entryPoint = uuid.Nil
+		g.maxLevel = 0
+		return
+	}
+	if g.entryPoint == id {
+		var best *hnswNode
 		for _, n := range g.nodes {
-			g.entryPoint = n.id
-			break
+			if best == nil || n.level > best.level {
+				best = n
+			}
+		}
+		if best != nil {
+			g.entryPoint = best.id
+			g.maxLevel = best.level
 		}
 	}
 }

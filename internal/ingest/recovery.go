@@ -228,6 +228,9 @@ func feedbackEvent(ctx context.Context, log store.EventLog, ns string, typ store
 	return log.Append(ctx, store.Event{ID: uuid.New(), Namespace: ns, Type: typ, Payload: payload, TxTime: time.Now()})
 }
 func eventExists(ctx context.Context, log store.EventLog, ns string, id uuid.UUID) (bool, error) {
+	if lookup, ok := log.(store.EventLookup); ok {
+		return lookup.HasEvent(ctx, ns, id)
+	}
 	events, err := log.SinceAll(ctx, ns, time.Time{})
 	if err != nil {
 		return false, err
@@ -327,7 +330,12 @@ func persist(ctx context.Context, graph store.GraphStore, vecs store.VectorIndex
 }
 
 func findIntent(ctx context.Context, log store.EventLog, namespace string, id uuid.UUID) (known, complete bool, plan WritePlan, stages map[string]struct{}, err error) {
-	events, err := log.SinceAll(ctx, namespace, time.Time{})
+	var events []store.Event
+	if lookup, ok := log.(store.EventLookup); ok {
+		events, err = lookup.WriteIntentEvents(ctx, namespace, id)
+	} else {
+		events, err = log.SinceAll(ctx, namespace, time.Time{})
+	}
 	if err != nil {
 		return false, false, WritePlan{}, nil, fmt.Errorf("read write recovery log: %w", err)
 	}

@@ -45,10 +45,10 @@ func TestRunner_RetrievalSuite(t *testing.T) {
 		is.True(res.MRR >= 0)
 	}
 
-	// Overall metrics.
-	is.True(report.MeanNDCG10 >= 0)
-	is.True(report.MeanRecall1 >= 0)
-	is.True(report.MeanMRR >= 0)
+	// Overall quality floors (fail on real regressions, not >= 0).
+	is.True(report.MeanNDCG10 >= 0.55)
+	is.True(report.MeanRecall5 >= 0.70)
+	is.True(report.MeanMRR >= 0.60)
 	is.True(report.MeanLatency > 0)
 
 	// Print report for human review.
