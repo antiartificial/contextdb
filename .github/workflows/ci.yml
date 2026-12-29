@@ -2,9 +2,13 @@ name: ci
 
 on:
   push:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main]
   pull_request:
     branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -49,6 +53,10 @@ jobs:
             --annotations-out schema-catalog-annotations.txt \
             --report
           cat schema-catalog-annotations.txt
+
+      - name: Vulnerability scan (advisory)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        continue-on-error: true
 
   sdks:
     name: sdks

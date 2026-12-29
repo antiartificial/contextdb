@@ -114,3 +114,56 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  packages:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and verify Python SDK distributions
+        working-directory: sdk/python
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - name: Publish Python SDK to PyPI (when enabled)
+        if: vars.PUBLISH_PYPI == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdk/python/dist/
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Build and pack TypeScript SDK
+        working-directory: sdk/typescript
+        run: |
+          npm ci
+          npm test
+          npm pack
+
+      - name: Publish TypeScript SDK to npm (when enabled)
+        if: vars.PUBLISH_NPM == 'true'
+        working-directory: sdk/typescript
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+
+      - name: Upload SDK distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-packages
+          path: |
+            sdk/python/dist/*
+            sdk/typescript/*.tgz
