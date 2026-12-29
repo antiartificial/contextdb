@@ -62,6 +62,10 @@ func (s *GRPCService) Register(srv *grpc.Server) {
 			{MethodName: "UpsertNodeIfVersion", Handler: s.handleUpsertNodeIfVersion},
 			{MethodName: "UpsertNodeAndEdgeIfVersion", Handler: s.handleUpsertNodeAndEdgeIfVersion},
 			{MethodName: "NodeHistory", Handler: s.handleNodeHistory},
+			{MethodName: "RetractNode", Handler: s.handleRetractNode},
+			{MethodName: "SearchText", Handler: s.handleSearchText},
+			{MethodName: "ValidAt", Handler: s.handleValidAt},
+			{MethodName: "Diff", Handler: s.handleDiff},
 			{MethodName: "UpsertEdge", Handler: s.handleUpsertEdge},
 			{MethodName: "InvalidateEdge", Handler: s.handleInvalidateEdge},
 			{MethodName: "Edges", Handler: s.handleEdges},
@@ -784,6 +788,85 @@ func (s *GRPCService) handleNodeHistory(srv interface{}, ctx context.Context, de
 	return &grpcHistoryResp{Nodes: nodes}, nil
 }
 
+func (s *GRPCService) handleRetractNode(srv interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
+	var req struct {
+		Namespace string    `json:"namespace"`
+		ID        string    `json:"id"`
+		Reason    string    `json:"reason"`
+		At        time.Time `json:"at"`
+	}
+	if err := dec(&req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	id, err := uuid.Parse(req.ID)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid id: "+err.Error())
+	}
+	if err := s.graph.RetractNode(ctx, scopeNamespace(ctx, req.Namespace), id, req.Reason, req.At); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &struct{}{}, nil
+}
+
+func (s *GRPCService) handleSearchText(srv interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
+	var req struct {
+		Query store.TextQuery `json:"query"`
+	}
+	if err := dec(&req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	req.Query.Namespace = scopeNamespace(ctx, req.Query.Namespace)
+	lexical, ok := s.graph.(store.LexicalIndex)
+	if !ok {
+		return &struct {
+			Results []core.ScoredNode `json:"results"`
+		}{}, nil
+	}
+	results, err := lexical.SearchText(ctx, req.Query)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &struct {
+		Results []core.ScoredNode `json:"results"`
+	}{Results: results}, nil
+}
+
+func (s *GRPCService) handleValidAt(srv interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
+	var req struct {
+		Namespace string    `json:"namespace"`
+		AsOf      time.Time `json:"as_of"`
+		Labels    []string  `json:"labels"`
+	}
+	if err := dec(&req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	nodes, err := s.graph.ValidAt(ctx, scopeNamespace(ctx, req.Namespace), req.AsOf, req.Labels)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &struct {
+		Nodes []core.Node `json:"nodes"`
+	}{Nodes: nodes}, nil
+}
+
+func (s *GRPCService) handleDiff(srv interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
+	var req struct {
+		Namespace string    `json:"namespace"`
+		From      time.Time `json:"from"`
+		To        time.Time `json:"to"`
+	}
+	if err := dec(&req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	diffs, err := s.graph.Diff(ctx, scopeNamespace(ctx, req.Namespace), req.From, req.To)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &struct {
+		Diffs []store.NodeDiff `json:"diffs"`
+	}{Diffs: diffs}, nil
+}
+
 func (s *GRPCService) handleUpsertEdge(srv interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
 	var req grpcUpsertEdgeReq
 	if err := dec(&req); err != nil {
@@ -916,6 +999,26 @@ func (s *GRPCService) handleVectorIndex(srv interface{}, ctx context.Context, de
 			return nil, status.Error(codes.Internal, err.Error())
 		}
 		return &struct{}{}, nil
+	case "delete_by_node":
+		id, err := uuid.Parse(req.ID)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid id: "+err.Error())
+		}
+		deleter, ok := s.vecs.(interface {
+			DeleteByNodeID(ctx context.Context, ns string, nodeID uuid.UUID) (int, error)
+		})
+		if !ok {
+			return &struct {
+				Deleted int `json:"deleted"`
+			}{Deleted: 0}, nil
+		}
+		n, err := deleter.DeleteByNodeID(ctx, scopeNamespace(ctx, req.NS), id)
+		if err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		return &struct {
+			Deleted int `json:"deleted"`
+		}{Deleted: n}, nil
 	default:
 		return nil, status.Error(codes.InvalidArgument, "unknown action: "+req.Action)
 	}

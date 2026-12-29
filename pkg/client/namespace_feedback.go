@@ -226,12 +226,18 @@ func (h *NamespaceHandle) applyFeedback(ctx context.Context, nodeID uuid.UUID, u
 		return FeedbackResult{}, fmt.Errorf("%s: marshal feedback event: %w", update.action, err)
 	}
 	if err := ingest.PersistFeedback(ctx, h.db.graph, h.db.log, ingest.FeedbackPlan{
-		ID:     uuid.New(),
-		Source: plannedSource,
-		Node:   *node,
-		Event:  store.Event{ID: feedback.EventID, Namespace: h.cfg.ID, Type: store.EventFeedback, Payload: payload, TxTime: now},
+		ID:                  uuid.New(),
+		PreviousNodeVersion: node.Version,
+		Source:              plannedSource,
+		Node:                *node,
+		Event:               store.Event{ID: feedback.EventID, Namespace: h.cfg.ID, Type: store.EventFeedback, Payload: payload, TxTime: now},
 	}); err != nil {
 		return FeedbackResult{}, fmt.Errorf("%s: persist recoverable feedback: %w", update.action, err)
+	}
+	if reg, ok := h.db.vecs.(interface{ RegisterNode(core.Node) }); ok {
+		if latest, err := h.db.graph.GetNode(ctx, h.cfg.ID, node.ID); err == nil && latest != nil {
+			reg.RegisterNode(*latest)
+		}
 	}
 	return result, nil
 }

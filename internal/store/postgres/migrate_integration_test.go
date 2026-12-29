@@ -64,7 +64,7 @@ func TestUpgradeExistingSchemaAddsLexicalIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := m.Version(ctx)
-	if err != nil || version != 4 {
+	if err != nil || version < 5 {
 		t.Fatalf("migration version = %d, %v", version, err)
 	}
 	var exists bool

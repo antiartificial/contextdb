@@ -44,6 +44,7 @@ type record struct {
 // Exporter writes namespace data to an NDJSON stream.
 type Exporter struct {
 	graph store.GraphStore
+	vecs  store.VectorIndex
 }
 
 // NewExporter creates a new Exporter that reads from the given graph store.
@@ -51,26 +52,60 @@ func NewExporter(graph store.GraphStore) *Exporter {
 	return &Exporter{graph: graph}
 }
 
-// Export writes all current nodes, their history, outgoing edges, and sources
-// for the given namespace to w in NDJSON format.
+// NewExporterWithVectors creates an Exporter that also hydrates node vectors
+// from vecs when the graph store does not inline vectors on nodes (e.g. Postgres).
+func NewExporterWithVectors(graph store.GraphStore, vecs store.VectorIndex) *Exporter {
+	return &Exporter{graph: graph, vecs: vecs}
+}
+
+// Export writes all nodes (including retracted, expired, and future versions),
+// all edges, and all sources for the given namespace to w in NDJSON format.
 func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) error {
+	type nodeIterator interface {
+		AllNodes(ctx context.Context, ns string) ([]core.Node, error)
+	}
+	type edgeIterator interface {
+		AllEdges(ctx context.Context, ns string) ([]core.Edge, error)
+	}
 	type sourceIterator interface {
 		AllSources(ctx context.Context, ns string) ([]core.Source, error)
 	}
+	type vectorExporter interface {
+		ExportVectors(ctx context.Context, ns string) (map[uuid.UUID][]float32, error)
+	}
 
 	enc := json.NewEncoder(w)
-	nodes, err := e.graph.ValidAt(ctx, namespace, time.Now(), nil)
+	var nodes []core.Node
+	var err error
+	if ni, ok := e.graph.(nodeIterator); ok {
+		nodes, err = ni.AllNodes(ctx, namespace)
+	} else {
+		nodes, err = e.graph.ValidAt(ctx, namespace, time.Now(), nil)
+	}
 	if err != nil {
 		return fmt.Errorf("export nodes: %w", err)
 	}
-	exportedEdges := make(map[uuid.UUID]bool)
 
+	var exportedVecs map[uuid.UUID][]float32
+	if e.vecs != nil {
+		if ve, ok := e.vecs.(vectorExporter); ok {
+			exportedVecs, err = ve.ExportVectors(ctx, namespace)
+			if err != nil {
+				return fmt.Errorf("export vectors: %w", err)
+			}
+		}
+	}
+
+	exportedEdges := make(map[uuid.UUID]bool)
 	for _, n := range nodes {
 		versions, err := e.graph.History(ctx, namespace, n.ID)
 		if err != nil {
 			return fmt.Errorf("history %s: %w", n.ID, err)
 		}
-		for _, version := range versions {
+		for i, version := range versions {
+			if i == len(versions)-1 && len(version.Vector) == 0 && len(exportedVecs[version.ID]) > 0 {
+				version.Vector = exportedVecs[version.ID]
+			}
 			data, err := json.Marshal(version)
 			if err != nil {
 				return fmt.Errorf("marshal node %s: %w", version.ID, err)
@@ -79,9 +114,12 @@ func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) er
 				return fmt.Errorf("encode node %s: %w", version.ID, err)
 			}
 		}
-		edges, err := e.graph.EdgesFrom(ctx, namespace, n.ID, nil)
+	}
+
+	if ei, ok := e.graph.(edgeIterator); ok {
+		edges, err := ei.AllEdges(ctx, namespace)
 		if err != nil {
-			return fmt.Errorf("edges from %s: %w", n.ID, err)
+			return fmt.Errorf("export edges: %w", err)
 		}
 		for _, edge := range edges {
 			if exportedEdges[edge.ID] {
@@ -94,6 +132,26 @@ func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) er
 			}
 			if err := enc.Encode(record{Type: recordEdge, Data: data}); err != nil {
 				return fmt.Errorf("encode edge %s: %w", edge.ID, err)
+			}
+		}
+	} else {
+		for _, n := range nodes {
+			edges, err := e.graph.EdgesFrom(ctx, namespace, n.ID, nil)
+			if err != nil {
+				return fmt.Errorf("edges from %s: %w", n.ID, err)
+			}
+			for _, edge := range edges {
+				if exportedEdges[edge.ID] {
+					continue
+				}
+				exportedEdges[edge.ID] = true
+				data, err := json.Marshal(edge)
+				if err != nil {
+					return fmt.Errorf("marshal edge %s: %w", edge.ID, err)
+				}
+				if err := enc.Encode(record{Type: recordEdge, Data: data}); err != nil {
+					return fmt.Errorf("encode edge %s: %w", edge.ID, err)
+				}
 			}
 		}
 	}
@@ -276,33 +334,43 @@ func (im *Importer) importWithReport(ctx context.Context, namespace string, r io
 				report.NamespaceOverrides++
 				node.Namespace = namespace
 			}
-			existing, err := im.graph.GetNode(ctx, node.Namespace, node.ID)
+			history, err := im.graph.History(ctx, node.Namespace, node.ID)
 			if err != nil {
 				return report, fmt.Errorf("line %d: check existing node %s: %w", lineNum, node.ID, err)
 			}
+			unchanged := false
 			switch {
-			case existing == nil:
+			case len(history) == 0:
 				report.NewNodes++
-			case reflect.DeepEqual(*existing, node):
-				report.UnchangedNodes++
 			default:
-				report.ChangedNodes++
+				for _, h := range history {
+					if sameSnapshotNode(h, node) {
+						unchanged = true
+						break
+					}
+				}
+				if unchanged {
+					report.UnchangedNodes++
+				} else {
+					report.ChangedNodes++
+				}
 			}
-			if !dryRun {
+			if !dryRun && !unchanged {
 				if err := im.graph.UpsertNode(ctx, node); err != nil {
 					return report, fmt.Errorf("line %d: upsert node %s: %w", lineNum, node.ID, err)
 				}
 			}
 			report.Nodes++
-			// Index vector if present
+			// Index vector idempotently using a deterministic entry ID per (namespace, node_id).
 			if len(node.Vector) > 0 {
 				if !dryRun {
 					if reg, ok := im.vecs.(interface{ RegisterNode(core.Node) }); ok {
 						reg.RegisterNode(node)
 					}
 					nID := node.ID
+					vecID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("contextdb/snapvec/"+node.Namespace+"/"+node.ID.String()))
 					if err := im.vecs.Index(ctx, core.VectorEntry{
-						ID:        uuid.New(),
+						ID:        vecID,
 						Namespace: node.Namespace,
 						NodeID:    &nID,
 						Vector:    node.Vector,
@@ -357,4 +425,37 @@ func (im *Importer) importWithReport(ctx context.Context, namespace string, r io
 	}
 
 	return report, nil
+}
+
+func sameSnapshotNode(a, b core.Node) bool {
+	if a.ID != b.ID ||
+		a.Namespace != b.Namespace ||
+		a.ModelID != b.ModelID ||
+		a.Fingerprint != b.Fingerprint ||
+		a.Confidence != b.Confidence ||
+		!a.ValidFrom.Equal(b.ValidFrom) {
+		return false
+	}
+	if (a.ValidUntil == nil) != (b.ValidUntil == nil) {
+		return false
+	}
+	if a.ValidUntil != nil && !a.ValidUntil.Equal(*b.ValidUntil) {
+		return false
+	}
+	if len(a.Labels) != len(b.Labels) || (len(a.Labels) > 0 && !reflect.DeepEqual(a.Labels, b.Labels)) {
+		return false
+	}
+	if len(a.Properties) == 0 && len(b.Properties) == 0 {
+		return true
+	}
+	ab, errA := json.Marshal(a.Properties)
+	bb, errB := json.Marshal(b.Properties)
+	if errA != nil || errB != nil {
+		return reflect.DeepEqual(a.Properties, b.Properties)
+	}
+	var an, bn any
+	if json.Unmarshal(ab, &an) != nil || json.Unmarshal(bb, &bn) != nil {
+		return reflect.DeepEqual(a.Properties, b.Properties)
+	}
+	return reflect.DeepEqual(an, bn)
 }

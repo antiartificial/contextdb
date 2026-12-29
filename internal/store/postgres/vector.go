@@ -44,6 +44,7 @@ func (v *VectorIndex) Index(ctx context.Context, entry core.VectorEntry) error {
 			vector = EXCLUDED.vector,
 			text = EXCLUDED.text,
 			model_id = EXCLUDED.model_id
+		WHERE vector_entries.namespace = EXCLUDED.namespace
 	`, entry.ID, entry.Namespace, entry.NodeID, vecBytes, entry.Text, entry.ModelID, entry.CreatedAt)
 	return err
 }
@@ -51,6 +52,41 @@ func (v *VectorIndex) Index(ctx context.Context, entry core.VectorEntry) error {
 func (v *VectorIndex) Delete(ctx context.Context, ns string, id uuid.UUID) error {
 	_, err := v.pool.Exec(ctx, "DELETE FROM vector_entries WHERE id = $1 AND namespace = $2", id, ns)
 	return err
+}
+
+// DeleteByNodeID removes all vector entries associated with nodeID in ns.
+func (v *VectorIndex) DeleteByNodeID(ctx context.Context, ns string, nodeID uuid.UUID) (int, error) {
+	tag, err := v.pool.Exec(ctx, "DELETE FROM vector_entries WHERE node_id = $1 AND namespace = $2", nodeID, ns)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// ExportVectors returns the latest persisted vector per node_id in ns.
+func (v *VectorIndex) ExportVectors(ctx context.Context, ns string) (map[uuid.UUID][]float32, error) {
+	rows, err := v.pool.Query(ctx, `
+		SELECT DISTINCT ON (node_id) node_id, vector
+		FROM vector_entries
+		WHERE namespace = $1 AND node_id IS NOT NULL
+		ORDER BY node_id, created_at DESC
+	`, ns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[uuid.UUID][]float32)
+	for rows.Next() {
+		var nodeID uuid.UUID
+		var vecBytes []byte
+		if err := rows.Scan(&nodeID, &vecBytes); err != nil {
+			return nil, err
+		}
+		if vec := bytesToFloat32s(vecBytes); len(vec) > 0 {
+			out[nodeID] = vec
+		}
+	}
+	return out, rows.Err()
 }
 
 func (v *VectorIndex) Search(ctx context.Context, q store.VectorQuery) ([]core.ScoredNode, error) {

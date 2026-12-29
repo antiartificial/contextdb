@@ -217,17 +217,34 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		TxTime:      time.Now(),
 	}
 
-	// Quick ANN scan for near-duplicate detection
+	// Quick ANN scan for near-duplicate detection, hydrated against live graph
+	// state so retracted or expired nodes never trigger false duplicate blocks.
 	var nearest []core.ScoredNode
 	if len(req.Vector) > 0 {
-		nearest, err = h.db.vecs.Search(ctx, store.VectorQuery{
+		now := time.Now()
+		rawNearest, err := h.db.vecs.Search(ctx, store.VectorQuery{
 			Namespace: h.cfg.ID,
 			Vector:    req.Vector,
 			TopK:      5,
-			AsOf:      time.Now(),
+			AsOf:      now,
 		})
 		if err != nil {
 			return WriteResult{}, fmt.Errorf("write: near-duplicate scan: %w", err)
+		}
+		for _, item := range rawNearest {
+			if item.Node.ID == uuid.Nil {
+				nearest = append(nearest, item)
+				continue
+			}
+			current, err := h.db.graph.GetNode(ctx, h.cfg.ID, item.Node.ID)
+			if err != nil {
+				return WriteResult{}, fmt.Errorf("write: hydrate near-duplicate candidate: %w", err)
+			}
+			if current == nil || !current.IsValidAt(now) {
+				continue
+			}
+			item.Node = *current
+			nearest = append(nearest, item)
 		}
 	}
 

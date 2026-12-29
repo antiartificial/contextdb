@@ -47,8 +47,12 @@ type VectorIndex struct {
 	config HNSWConfig
 	// per-namespace HNSW graphs
 	graphs map[string]*hnswGraph
-	// node cache for score assembly
-	nodes map[uuid.UUID]core.Node
+	// node cache keyed by (namespace, nodeID) for score assembly
+	nodes map[string]core.Node
+}
+
+func vecNodeKey(ns string, id uuid.UUID) string {
+	return ns + "\x00" + id.String()
 }
 
 // NewVectorIndex returns a VectorIndex backed by BadgerDB with HNSW search.
@@ -58,14 +62,14 @@ func NewVectorIndex(db *badgerdb.DB, cfg HNSWConfig) *VectorIndex {
 		db:     db,
 		config: cfg,
 		graphs: make(map[string]*hnswGraph),
-		nodes:  make(map[uuid.UUID]core.Node),
+		nodes:  make(map[string]core.Node),
 	}
 }
 
 // RegisterNode caches a node for score assembly during Search.
 func (v *VectorIndex) RegisterNode(n core.Node) {
 	v.mu.Lock()
-	v.nodes[n.ID] = n
+	v.nodes[vecNodeKey(n.Namespace, n.ID)] = n
 	v.mu.Unlock()
 }
 
@@ -119,6 +123,70 @@ func (v *VectorIndex) Delete(_ context.Context, ns string, id uuid.UUID) error {
 	return nil
 }
 
+// DeleteByNodeID removes all vector entries referencing nodeID in ns.
+func (v *VectorIndex) DeleteByNodeID(_ context.Context, ns string, nodeID uuid.UUID) (int, error) {
+	var ids []uuid.UUID
+	prefix := vecNSPrefix(ns)
+	err := v.db.Update(func(txn *badgerdb.Txn) error {
+		opts := badgerdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		var keys [][]byte
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+			var entry core.VectorEntry
+			if err := it.Item().Value(func(val []byte) error { return json.Unmarshal(val, &entry) }); err != nil {
+				continue
+			}
+			if entry.Namespace == ns && entry.NodeID != nil && *entry.NodeID == nodeID {
+				keys = append(keys, it.Item().KeyCopy(nil))
+				ids = append(ids, entry.ID)
+			}
+		}
+		it.Close()
+		for _, k := range keys {
+			if err := txn.Delete(k); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	v.mu.Lock()
+	if g, ok := v.graphs[ns]; ok {
+		for _, id := range ids {
+			g.remove(id)
+		}
+	}
+	delete(v.nodes, vecNodeKey(ns, nodeID))
+	v.mu.Unlock()
+	return len(ids), nil
+}
+
+// ExportVectors returns persisted node vectors for namespace ns.
+func (v *VectorIndex) ExportVectors(_ context.Context, ns string) (map[uuid.UUID][]float32, error) {
+	out := make(map[uuid.UUID][]float32)
+	prefix := vecNSPrefix(ns)
+	err := v.db.View(func(txn *badgerdb.Txn) error {
+		opts := badgerdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+			var entry core.VectorEntry
+			if err := it.Item().Value(func(val []byte) error { return json.Unmarshal(val, &entry) }); err != nil {
+				continue
+			}
+			if entry.Namespace == ns && entry.NodeID != nil && len(entry.Vector) > 0 {
+				out[*entry.NodeID] = entry.Vector
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (v *VectorIndex) Search(_ context.Context, q store.VectorQuery) ([]core.ScoredNode, error) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
@@ -158,7 +226,7 @@ func (v *VectorIndex) Search(_ context.Context, q store.VectorQuery) ([]core.Sco
 
 		var node core.Node
 		if c.nodeID != nil {
-			n, ok := v.nodes[*c.nodeID]
+			n, ok := v.nodes[vecNodeKey(q.Namespace, *c.nodeID)]
 			if !ok {
 				continue
 			}
@@ -215,7 +283,7 @@ func (v *VectorIndex) Load() error {
 				continue
 			}
 			if node.ID != uuid.Nil {
-				v.nodes[node.ID] = node
+				v.nodes[vecNodeKey(node.Namespace, node.ID)] = node
 			}
 		}
 		nodeIt.Close()

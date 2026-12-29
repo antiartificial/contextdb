@@ -68,6 +68,9 @@ func (l *EventLog) Since(_ context.Context, ns string, after time.Time) ([]store
 			}); err != nil {
 				continue
 			}
+			if e.Namespace != ns {
+				continue
+			}
 			if e.TxTime.After(after) && !e.Processed {
 				events = append(events, e)
 			}
@@ -93,6 +96,9 @@ func (l *EventLog) SinceAll(_ context.Context, ns string, after time.Time) ([]st
 			if err := it.Item().Value(func(val []byte) error {
 				return json.Unmarshal(val, &e)
 			}); err != nil {
+				continue
+			}
+			if e.Namespace != ns {
 				continue
 			}
 			if e.TxTime.After(after) {

@@ -6,7 +6,6 @@ package memory
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -463,11 +462,14 @@ func (g *GraphStore) Diff(_ context.Context, ns string, t1, t2 time.Time) ([]sto
 	defer g.mu.RUnlock()
 
 	var diffs []store.NodeDiff
-	for key, versions := range g.nodes {
-		if !strings.HasPrefix(key, ns+"/") {
+	for _, versions := range g.nodes {
+		if len(versions) == 0 || versions[0].Namespace != ns {
 			continue
 		}
 		for _, v := range versions {
+			if v.Namespace != ns {
+				continue
+			}
 			if v.TxTime.After(t1) && !v.TxTime.After(t2) {
 				change := store.DiffAdded
 				if v.Version > 1 {
@@ -488,19 +490,63 @@ func (g *GraphStore) ValidAt(_ context.Context, ns string, t time.Time, labels [
 	defer g.mu.RUnlock()
 
 	var result []core.Node
-	for key, versions := range g.nodes {
-		if !strings.HasPrefix(key, ns+"/") {
-			continue
-		}
+	for _, versions := range g.nodes {
 		if len(versions) == 0 {
 			continue
 		}
 		v := versions[len(versions)-1]
+		if v.Namespace != ns {
+			continue
+		}
 		if v.IsValidAt(t) && (len(labels) == 0 || hasAllLabels(v, labels)) {
 			result = append(result, v)
 		}
 	}
 	return result, nil
+}
+
+func (g *GraphStore) AllNodes(_ context.Context, ns string) ([]core.Node, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	var out []core.Node
+	for _, versions := range g.nodes {
+		if len(versions) == 0 {
+			continue
+		}
+		latest := versions[len(versions)-1]
+		if latest.Namespace == ns {
+			out = append(out, latest)
+		}
+	}
+	return out, nil
+}
+
+func (g *GraphStore) AllEdges(_ context.Context, ns string) ([]core.Edge, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	var out []core.Edge
+	for _, versions := range g.edges {
+		if len(versions) == 0 {
+			continue
+		}
+		latest := versions[len(versions)-1]
+		if latest.Namespace == ns {
+			out = append(out, latest)
+		}
+	}
+	return out, nil
+}
+
+func (g *GraphStore) AllSources(_ context.Context, ns string) ([]core.Source, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	var out []core.Source
+	for _, s := range g.sources {
+		if s.Namespace == ns {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 func hasAllLabels(n core.Node, labels []string) bool {

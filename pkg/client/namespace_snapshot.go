@@ -15,7 +15,7 @@ func (db *DB) ExportSnapshot(ctx context.Context, namespace string, w io.Writer)
 	if db.closed {
 		return fmt.Errorf("contextdb: connection closed")
 	}
-	return snapshot.NewExporter(db.graph).Export(ctx, namespace, w)
+	return snapshot.NewExporterWithVectors(db.graph, db.vecs).Export(ctx, namespace, w)
 }
 
 // ExportSnapshotFromSeeds writes a seeded namespace snapshot as NDJSON.

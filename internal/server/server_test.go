@@ -20,6 +20,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/namespace"
 	"github.com/antiartificial/contextdb/internal/server"
+	"github.com/antiartificial/contextdb/internal/store/postgres"
 	"github.com/antiartificial/contextdb/pkg/client"
 	"github.com/antiartificial/contextdb/testdata"
 )
@@ -217,11 +218,12 @@ func TestRESTServer_Introspection(t *testing.T) {
 	var versionResp map[string]any
 	is.NoErr(json.Unmarshal(w.Body.Bytes(), &versionResp))
 	is.Equal(versionResp["api_version"], "v1")
-	is.Equal(versionResp["latest_migration"], float64(4))
+	wantMigrations := len(postgres.AvailableMigrations())
+	is.Equal(versionResp["latest_migration"], float64(wantMigrations))
 	features := versionResp["features"].([]any)
 	is.True(len(features) > 0)
 	migrations := versionResp["migrations"].([]any)
-	is.Equal(len(migrations), 4)
+	is.Equal(len(migrations), wantMigrations)
 }
 
 func TestRESTServer_WriteAndRetrieve(t *testing.T) {
@@ -1553,11 +1555,12 @@ func TestGraphQLServer_Introspection(t *testing.T) {
 	version := data["version"].(map[string]any)
 	is.Equal(version["version"], buildinfo.Version)
 	is.Equal(version["apiVersion"], "v1")
-	is.Equal(version["latestMigration"], float64(4))
+	wantMigrations := len(postgres.AvailableMigrations())
+	is.Equal(version["latestMigration"], float64(wantMigrations))
 	is.True(len(version["features"].([]any)) > 0)
-	is.Equal(len(version["migrations"].([]any)), 4)
+	is.Equal(len(version["migrations"].([]any)), wantMigrations)
 	is.True(len(data["features"].([]any)) > 0)
-	is.Equal(len(data["migrations"].([]any)), 4)
+	is.Equal(len(data["migrations"].([]any)), wantMigrations)
 }
 
 func TestRESTServer_Stats(t *testing.T) {
