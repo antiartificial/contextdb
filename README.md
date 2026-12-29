@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.1.0 Release**](docs/releases/v1.1.0.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.2.0 Release**](docs/releases/v1.2.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.1.0`. Production-ready embedded and Postgres-backed memory server with versioned Go, Python, and TypeScript SDKs, bearer RBAC, tenant isolation, server-managed background workers, Badger trigram lexical indexing, optional Postgres pgvector HNSW, OTel tracing, and per-tenant rate limiting.
+**Current release:** `v1.2.0`. Production-ready embedded and Postgres-backed epistemic memory server with a native MCP server (`contextdb mcp serve`), LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, SSE + gRPC belief streams, bearer RBAC, server-managed background workers, Badger trigram lexical indexing, and optional Postgres pgvector HNSW.
 
 
 ## What & Why

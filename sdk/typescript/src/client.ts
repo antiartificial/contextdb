@@ -597,4 +597,48 @@ export class Namespace {
     const data = await resp.json();
     return data.recommendations ?? [];
   }
+
+  /** Subscribe to live Server-Sent Events for belief changes and contradiction alerts. */
+  async *streamEvents(options: {
+    types?: string[];
+    sourceId?: string;
+    since?: string;
+    lastEventId?: string;
+    signal?: AbortSignal;
+  } = {}): AsyncGenerator<Record<string, unknown>, void, void> {
+    const params = new URLSearchParams();
+    if (options.types?.length) params.set('types', options.types.join(','));
+    if (options.sourceId) params.set('source_id', options.sourceId);
+    if (options.since) params.set('since', options.since);
+    const headers: Record<string, string> = { Accept: 'text/event-stream' };
+    if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;
+
+    const qs = params.toString();
+    const url = this.nsUrl(`/events/stream${qs ? `?${qs}` : ''}`);
+    const resp = await this.fetch(url, { headers, signal: options.signal });
+    if (!resp.ok || !resp.body) throw new Error(`streamEvents failed: ${resp.status}`);
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx = buffer.indexOf('\n');
+        while (idx !== -1) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (line.startsWith('data: ')) {
+            const raw = line.slice(6).trim();
+            if (raw) yield JSON.parse(raw) as Record<string, unknown>;
+          }
+          idx = buffer.indexOf('\n');
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
 }

@@ -1,6 +1,6 @@
 {
   "name": "contextdb",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "TypeScript SDK for contextdb — temporal graph-vector database",
   "type": "module",
   "main": "./dist/index.js",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./adapters": {
+      "types": "./dist/adapters/index.d.ts",
+      "import": "./dist/adapters/index.js"
     }
   },
   "engines": {
@@ -21,7 +25,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test tests/client.test.mjs"
+    "test": "npm run build && node --test tests/client.test.mjs tests/adapters.test.mjs"
   },
   "files": ["dist", "README.md"],
   "license": "MIT",

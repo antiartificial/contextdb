@@ -23,12 +23,13 @@ import (
 
 // RESTServer provides HTTP REST endpoints wrapping the client API.
 type RESTServer struct {
-	db *client.DB
+	db     *client.DB
+	broker *EventBroker
 }
 
 // NewRESTServer returns a REST server backed by the given DB.
 func NewRESTServer(db *client.DB) *RESTServer {
-	return &RESTServer{db: db}
+	return &RESTServer{db: db, broker: NewEventBroker()}
 }
 
 // Handler returns an http.Handler with all REST routes.
@@ -78,8 +79,10 @@ func (s *RESTServer) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/namespaces/{ns}/nodes/{id}/refute", s.handleRefuteClaim)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/nodes/{id}/useful", s.handleMarkUseful)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/nodes/{id}/stale", s.handleMarkStale)
+	mux.HandleFunc("POST /v1/namespaces/{ns}/nodes/{id}/retract", s.handleRetractNode)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/nodes/{id}/retract-source", s.handleRetractSourceAssertion)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/feedback/events", s.handleFeedbackEvents)
+	mux.HandleFunc("GET /v1/namespaces/{ns}/events/stream", s.handleEventStream)
 
 	mux.HandleFunc("GET /v1/namespaces/{ns}/nodes/{id}/narrative", s.handleNarrative)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/gaps", s.handleKnowledgeGaps)

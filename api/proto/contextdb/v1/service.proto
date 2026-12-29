@@ -13,6 +13,7 @@ service ContextDB {
   rpc Write(WriteRequest) returns (WriteResponse);
   rpc Retrieve(RetrieveRequest) returns (RetrieveResponse);
   rpc StreamRetrieve(RetrieveRequest) returns (stream ScoredNode);
+  rpc WatchEvents(WatchEventsRequest) returns (stream EventMessage);
   rpc IngestText(IngestTextRequest) returns (IngestTextResponse);
   rpc GetNode(GetNodeRequest) returns (GetNodeResponse);
   rpc LabelSource(LabelSourceRequest) returns (LabelSourceResponse);
@@ -144,4 +145,20 @@ message FeedbackResponse {
 message PingRequest {}
 message PingResponse {
   string status = 1;
+}
+
+message WatchEventsRequest {
+  string namespace = 1;
+  repeated string types = 2;
+  string source_id = 3;
+  google.protobuf.Timestamp since = 4;
+  string last_event_id = 5;
+}
+
+message EventMessage {
+  string id = 1;
+  string namespace = 2;
+  string type = 3;
+  map<string, string> payload = 4;
+  google.protobuf.Timestamp tx_time = 5;
 }

@@ -69,7 +69,7 @@ func (r *TokenRegistry) GRPCInterceptor() grpc.UnaryServerInterceptor {
 func grpcPermission(method string) Permission {
 	name := method[strings.LastIndex(method, "/")+1:]
 	switch name {
-	case "Retrieve", "Ping", "StreamRetrieve":
+	case "Retrieve", "Ping", "StreamRetrieve", "WatchEvents":
 		return PermRead
 	case "Write", "IngestText", "LabelSource", "ValidateClaim", "RefuteClaim", "MarkUseful", "MarkStale":
 		return PermWrite
