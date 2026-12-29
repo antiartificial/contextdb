@@ -83,6 +83,7 @@ func (h *NamespaceHandle) LabelSource(ctx context.Context, externalID string, la
 // labels that can be used as a domain proxy.
 func (h *NamespaceHandle) Consensus(ctx context.Context, claimID uuid.UUID) (*ingest.TruthEstimate, error) {
 	resolver := ingest.NewConsensusResolver(h.db.graph, h.db.logger)
+	resolver.Namespace = h.cfg.ID
 	est, err := resolver.ResolveTruth(ctx, claimID)
 	if err != nil {
 		return nil, fmt.Errorf("consensus: %w", err)

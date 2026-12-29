@@ -15,6 +15,7 @@ import (
 )
 
 func TestAcquisitionReviewDefersAdmissionAndApprovesIdempotently(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 	db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})
@@ -62,6 +63,7 @@ func TestAcquisitionReviewDefersAdmissionAndApprovesIdempotently(t *testing.T) {
 }
 
 func TestAcquisitionReviewRejectIsTerminalAndCandidateHistoryIsStable(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 	db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})

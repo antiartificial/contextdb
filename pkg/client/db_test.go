@@ -530,6 +530,7 @@ func TestNamespace_FeedbackUpdatesNodeAndSource(t *testing.T) {
 }
 
 func TestNamespace_ReviewDecisionPersistsWorkflowState(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 
@@ -1175,6 +1176,7 @@ func TestNamespace_AcquisitionPlanIncludesWeakClaimTasks(t *testing.T) {
 }
 
 func TestNamespace_AcquisitionExecutionPreviewAndExecute(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 
@@ -1279,6 +1281,7 @@ func TestNamespace_AcquisitionExecutionPreviewAndExecute(t *testing.T) {
 }
 
 func TestNamespace_AcquisitionExecutionRetriesAndReceipts(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 
@@ -1354,6 +1357,7 @@ func TestNamespace_AcquisitionExecutionRetriesAndReceipts(t *testing.T) {
 }
 
 func TestNamespace_AcquisitionExecutionRetryCandidates(t *testing.T) {
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	is := is.New(t)
 	ctx := context.Background()
 

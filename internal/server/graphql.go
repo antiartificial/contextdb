@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/graphql-go/graphql"
+	"github.com/graphql-go/graphql/language/ast"
+	"github.com/graphql-go/graphql/language/parser"
 
 	"github.com/antiartificial/contextdb/internal/buildinfo"
 	"github.com/antiartificial/contextdb/internal/core"
@@ -64,6 +66,12 @@ func NewGraphQLServer(db *client.DB) (*GraphQLServer, error) {
 	return s, nil
 }
 
+const (
+	maxGraphQLQueryBytes = 64 * 1024
+	maxGraphQLDepth      = 8
+	maxGraphQLSearchRows = 200
+)
+
 func (s *GraphQLServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req graphQLRequest
 	switch r.Method {
@@ -83,6 +91,35 @@ func (s *GraphQLServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("missing GraphQL query"))
 		return
 	}
+	if len(req.Query) > maxGraphQLQueryBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Errorf("GraphQL query exceeds %d bytes", maxGraphQLQueryBytes))
+		return
+	}
+
+	doc, err := parser.Parse(parser.ParseParams{Source: req.Query})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid GraphQL query: %w", err))
+		return
+	}
+	hasMutation, hasAdminMutation, depth := inspectGraphQLDocument(doc)
+	if depth > maxGraphQLDepth {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("GraphQL query depth %d exceeds limit %d", depth, maxGraphQLDepth))
+		return
+	}
+	if r.Method == http.MethodGet && hasMutation {
+		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("GraphQL mutations require POST"))
+		return
+	}
+	if tok := TokenFromContext(r.Context()); tok.Raw != "" {
+		if hasAdminMutation && !tok.HasPermission(PermAdmin) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if hasMutation && !tok.HasPermission(PermWrite) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+	}
 
 	result := graphql.Do(graphql.Params{
 		Schema:         s.schema,
@@ -96,6 +133,75 @@ func (s *GraphQLServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusBadRequest
 	}
 	writeJSON(w, status, result)
+}
+
+func inspectGraphQLDocument(doc *ast.Document) (hasMutation, hasAdminMutation bool, maxDepth int) {
+	fragments := make(map[string]*ast.FragmentDefinition)
+	for _, def := range doc.Definitions {
+		if frag, ok := def.(*ast.FragmentDefinition); ok && frag.Name != nil {
+			fragments[frag.Name.Value] = frag
+		}
+	}
+	var walk func(ss *ast.SelectionSet, depth int, seen map[string]bool) int
+	walk = func(ss *ast.SelectionSet, depth int, seen map[string]bool) int {
+		if ss == nil {
+			return depth
+		}
+		best := depth
+		for _, sel := range ss.Selections {
+			switch node := sel.(type) {
+			case *ast.Field:
+				if depth == 0 && node.Name != nil {
+					switch node.Name.Value {
+					case "deliverReviewHandoffWebhook", "retryReviewHandoffWebhook":
+						hasAdminMutation = true
+					}
+				}
+				d := walk(node.SelectionSet, depth+1, seen)
+				if d > best {
+					best = d
+				}
+			case *ast.InlineFragment:
+				d := walk(node.SelectionSet, depth, seen)
+				if d > best {
+					best = d
+				}
+			case *ast.FragmentSpread:
+				if node.Name == nil || seen[node.Name.Value] {
+					continue
+				}
+				if frag := fragments[node.Name.Value]; frag != nil {
+					seen[node.Name.Value] = true
+					d := walk(frag.SelectionSet, depth, seen)
+					delete(seen, node.Name.Value)
+					if d > best {
+						best = d
+					}
+				}
+			}
+		}
+		return best
+	}
+	for _, def := range doc.Definitions {
+		if op, ok := def.(*ast.OperationDefinition); ok {
+			if op.Operation == ast.OperationTypeMutation {
+				hasMutation = true
+			}
+			d := walk(op.SelectionSet, 0, map[string]bool{})
+			if d > maxDepth {
+				maxDepth = d
+			}
+		}
+	}
+	return hasMutation, hasAdminMutation, maxDepth
+}
+
+func graphqlNamespace(p graphql.ResolveParams) string {
+	raw, _ := p.Args["namespace"].(string)
+	if raw == "" {
+		raw = "default"
+	}
+	return scopeNamespace(p.Context, raw)
 }
 
 func (s *GraphQLServer) buildSchema() (graphql.Schema, error) {
@@ -1707,15 +1813,15 @@ func (s *GraphQLServer) buildSchema() (graphql.Schema, error) {
 }
 
 func (s *GraphQLServer) resolveSearch(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	query, _ := p.Args["query"].(string)
 	limit, _ := p.Args["limit"].(int)
 	if limit <= 0 {
 		limit = 10
+	}
+	if limit > maxGraphQLSearchRows {
+		limit = maxGraphQLSearchRows
 	}
 	filter, _ := p.Args["filter"].(map[string]any)
 
@@ -1760,10 +1866,7 @@ func (s *GraphQLServer) resolveSearch(p graphql.ResolveParams) (interface{}, err
 }
 
 func (s *GraphQLServer) resolveExplainRank(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	nodeID, err := uuid.Parse(fmt.Sprint(p.Args["nodeId"]))
 	if err != nil {
@@ -1787,10 +1890,7 @@ func (s *GraphQLServer) resolveExplainRank(p graphql.ResolveParams) (interface{}
 }
 
 func (s *GraphQLServer) resolveNarrative(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	nodeIDRaw, _ := p.Args["nodeId"].(string)
 	nodeID, err := uuid.Parse(nodeIDRaw)
@@ -1802,10 +1902,7 @@ func (s *GraphQLServer) resolveNarrative(p graphql.ResolveParams) (interface{}, 
 }
 
 func (s *GraphQLServer) resolveKnowledgeGaps(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	topK, _ := p.Args["topK"].(int)
 	minGapSize, _ := p.Args["minGapSize"].(float64)
@@ -1819,10 +1916,7 @@ func (s *GraphQLServer) resolveKnowledgeGaps(p graphql.ResolveParams) (interface
 }
 
 func (s *GraphQLServer) resolveAcquisitionPlan(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	topK, _ := p.Args["topK"].(int)
 	minGapSize, _ := p.Args["minGapSize"].(float64)
@@ -1850,10 +1944,7 @@ func (s *GraphQLServer) resolveMigrations(p graphql.ResolveParams) (interface{},
 }
 
 func (s *GraphQLServer) resolveFeedbackEvents(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
@@ -1861,10 +1952,7 @@ func (s *GraphQLServer) resolveFeedbackEvents(p graphql.ResolveParams) (interfac
 }
 
 func (s *GraphQLServer) resolveSourceTrustTimeline(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	sourceID, _ := p.Args["sourceId"].(string)
 	after, _ := p.Args["after"].(time.Time)
@@ -1885,10 +1973,7 @@ func (s *GraphQLServer) resolveReviewEscalationDigest(p graphql.ResolveParams) (
 }
 
 func reviewQueueRequestFromGraphQL(p graphql.ResolveParams) (string, string, client.ReviewQueueRequest) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	threshold, _ := p.Args["lowConfidenceThreshold"].(float64)
@@ -1919,10 +2004,7 @@ func reviewQueueRequestFromGraphQL(p graphql.ResolveParams) (string, string, cli
 }
 
 func (s *GraphQLServer) resolveReviewDecisions(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
@@ -1930,10 +2012,7 @@ func (s *GraphQLServer) resolveReviewDecisions(p graphql.ResolveParams) (interfa
 }
 
 func (s *GraphQLServer) resolveReviewEscalationDigests(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
@@ -1941,10 +2020,7 @@ func (s *GraphQLServer) resolveReviewEscalationDigests(p graphql.ResolveParams) 
 }
 
 func (s *GraphQLServer) resolveReviewHandoffs(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	owner, _ := p.Args["owner"].(string)
@@ -1960,10 +2036,7 @@ func (s *GraphQLServer) resolveReviewHandoffs(p graphql.ResolveParams) (interfac
 }
 
 func (s *GraphQLServer) resolveReviewHandoffWebhookPlan(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	owner, _ := p.Args["owner"].(string)
@@ -1987,10 +2060,7 @@ func (s *GraphQLServer) resolveReviewHandoffWebhookPlan(p graphql.ResolveParams)
 }
 
 func (s *GraphQLServer) resolveReviewHandoffDeliveryReceipts(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
@@ -1998,10 +2068,7 @@ func (s *GraphQLServer) resolveReviewHandoffDeliveryReceipts(p graphql.ResolvePa
 }
 
 func (s *GraphQLServer) resolveReviewHandoffRetryCandidates(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
@@ -2009,10 +2076,7 @@ func (s *GraphQLServer) resolveReviewHandoffRetryCandidates(p graphql.ResolvePar
 }
 
 func (s *GraphQLServer) resolveReviewHandoffRetryRecommendations(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
@@ -2020,10 +2084,7 @@ func (s *GraphQLServer) resolveReviewHandoffRetryRecommendations(p graphql.Resol
 }
 
 func (s *GraphQLServer) resolveReviewHandoffRetryFatigue(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	preset, _ := p.Args["preset"].(string)
@@ -2039,10 +2100,7 @@ func (s *GraphQLServer) resolveReviewHandoffRetryFatigue(p graphql.ResolveParams
 }
 
 func (s *GraphQLServer) resolveDeliverReviewHandoffWebhook(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	owner, _ := p.Args["owner"].(string)
@@ -2070,10 +2128,7 @@ func (s *GraphQLServer) resolveDeliverReviewHandoffWebhook(p graphql.ResolvePara
 }
 
 func (s *GraphQLServer) resolveRetryReviewHandoffWebhook(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	after, _ := p.Args["after"].(time.Time)
 	rawDigestID, _ := p.Args["digestEventId"].(string)
@@ -2099,10 +2154,7 @@ func (s *GraphQLServer) resolveRetryReviewHandoffWebhook(p graphql.ResolveParams
 }
 
 func (s *GraphQLServer) resolveRecordReviewDecision(p graphql.ResolveParams) (interface{}, error) {
-	ns, _ := p.Args["namespace"].(string)
-	if ns == "" {
-		ns = "default"
-	}
+	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
 	reviewID, _ := p.Args["reviewId"].(string)
 	status, _ := p.Args["status"].(string)
@@ -2130,10 +2182,7 @@ func (s *GraphQLServer) resolveRecordReviewEscalationDigest(p graphql.ResolvePar
 
 func (s *GraphQLServer) resolveFeedbackMutation(action string) graphql.FieldResolveFn {
 	return func(p graphql.ResolveParams) (interface{}, error) {
-		ns, _ := p.Args["namespace"].(string)
-		if ns == "" {
-			ns = "default"
-		}
+		ns := graphqlNamespace(p)
 		mode, _ := p.Args["mode"].(string)
 		nodeIDRaw, _ := p.Args["nodeId"].(string)
 		nodeID, err := uuid.Parse(nodeIDRaw)

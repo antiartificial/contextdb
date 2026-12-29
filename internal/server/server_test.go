@@ -495,6 +495,7 @@ func TestRESTServer_WriteAndRetrieve(t *testing.T) {
 	is.True(strings.HasPrefix(delivery["signature"].(string), "sha256="))
 
 	receivedWebhook := 0
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	webhookTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedWebhook++
 		is.Equal(r.Header.Get("X-ContextDB-Delivery-Mode"), "execute")
@@ -1018,6 +1019,7 @@ func TestGraphQLServer_SearchResolvesNodesAndSources(t *testing.T) {
 	is.Equal(recordDigest["totalEscalated"], float64(1))
 
 	graphQLWebhookCalls := 0
+	t.Setenv("CONTEXTDB_ALLOW_PRIVATE_OUTBOUND", "true")
 	graphQLWebhookTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		graphQLWebhookCalls++
 		is.Equal(r.Header.Get("X-ContextDB-Delivery-Mode"), "execute")

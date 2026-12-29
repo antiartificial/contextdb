@@ -714,6 +714,7 @@ func (s *RESTServer) handleConsensus(w http.ResponseWriter, r *http.Request) {
 
 	graph, _, _, _ := s.db.Stores()
 	resolver := ingest.NewConsensusResolver(graph, nil)
+	resolver.Namespace = ns
 
 	estimate, err := resolver.ResolveTruth(r.Context(), claimID)
 	if err != nil {

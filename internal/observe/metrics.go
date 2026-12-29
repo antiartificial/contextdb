@@ -16,6 +16,7 @@
 package observe
 
 import (
+	"context"
 	"expvar"
 	"fmt"
 	"io"
@@ -320,12 +321,19 @@ func (r *Registry) WritePrometheusText(w io.Writer) {
 
 // ─── HTTP handlers ────────────────────────────────────────────────────────────
 
-// Handler returns an http.ServeMux with:
-//
-//	GET /metrics        Prometheus text exposition
-//	GET /debug/vars     expvar JSON (Datadog agent compatible)
-//	GET /debug/pprof/*  Go pprof endpoints
+// DBPinger is checked by /readyz when provided to HandlerWithDB.
+type DBPinger interface {
+	Ping(ctx context.Context) error
+}
+
+// Handler returns an http.ServeMux with metrics, expvar, pprof, and health probes.
 func Handler(r *Registry) http.Handler {
+	return HandlerWithDB(r, nil)
+}
+
+// HandlerWithDB returns an observability handler whose /readyz probe verifies
+// live backend connectivity via pinger.
+func HandlerWithDB(r *Registry, pinger DBPinger) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, req *http.Request) {
@@ -343,8 +351,24 @@ func Handler(r *Registry) http.Handler {
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 
-	// Health/readiness
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+	// Liveness probes
+	liveness := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, "ok")
+	}
+	mux.HandleFunc("/health", liveness)
+	mux.HandleFunc("/healthz", liveness)
+
+	// Readiness probe checks live backend connectivity when configured.
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, req *http.Request) {
+		if pinger != nil {
+			ctx, cancel := context.WithTimeout(req.Context(), 3*time.Second)
+			defer cancel()
+			if err := pinger.Ping(ctx); err != nil {
+				http.Error(w, "not ready: "+err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprint(w, "ok")
 	})

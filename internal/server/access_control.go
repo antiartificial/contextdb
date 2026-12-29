@@ -90,7 +90,13 @@ func (r *TokenRegistry) GRPCStreamInterceptor() grpc.StreamServerInterceptor {
 			return status.Error(codes.Unauthenticated, "unauthorized")
 		}
 		tok, ok := r.authenticate(strings.TrimPrefix(v[0], "Bearer "))
-		if !ok || !tok.HasPermission(grpcPermission(info.FullMethod)) {
+		if !ok {
+			return status.Error(codes.PermissionDenied, "forbidden")
+		}
+		if tenant := md.Get("x-tenant-id"); len(tenant) > 0 && tenant[0] != tok.Tenant {
+			return status.Error(codes.PermissionDenied, "tenant mismatch")
+		}
+		if !tok.HasPermission(grpcPermission(info.FullMethod)) {
 			return status.Error(codes.PermissionDenied, "forbidden")
 		}
 		return h(srv, &authStream{ServerStream: ss, ctx: withTenant(withToken(ss.Context(), tok), tok.Tenant)})
@@ -111,15 +117,45 @@ func (r *TokenRegistry) authenticate(raw string) (Token, bool) {
 	}
 	return Token{}, false
 }
+
+func isPublicHealthPath(path string) bool {
+	return path == "/health" || path == "/healthz" || path == "/readyz"
+}
+
 func requiredPermission(r *http.Request) Permission {
-	if r.URL.Path == "/admin/" || strings.HasPrefix(r.URL.Path, "/admin/") {
+	p := r.URL.Path
+	if p == "/admin" || p == "/admin/" || strings.HasPrefix(p, "/admin/") {
 		return PermAdmin
 	}
-	if r.URL.Path == "/graphql" {
+	if p == "/metrics" || strings.HasPrefix(p, "/debug/") {
+		return PermAdmin
+	}
+	if p == "/graphql" {
+		return PermRead
+	}
+	// Operational/admin namespace endpoints require PermAdmin.
+	if strings.Contains(p, "/review/handoff-webhooks/deliver") ||
+		strings.Contains(p, "/review/handoff-webhooks/retry") ||
+		strings.Contains(p, "/acquisition/execute") ||
+		strings.Contains(p, "/acquisition/review/") ||
+		strings.Contains(p, "/review/worker/") ||
+		strings.Contains(p, "/recovery/") {
 		return PermAdmin
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return PermRead
+	}
+	// Read-only POST query routes require PermRead.
+	if r.Method == http.MethodPost {
+		if strings.HasSuffix(p, "/retrieve") ||
+			strings.HasSuffix(p, "/rank/explain") ||
+			strings.HasSuffix(p, "/gaps") ||
+			strings.HasSuffix(p, "/acquisition/plan") ||
+			strings.HasSuffix(p, "/review/handoff-webhooks/plan") ||
+			strings.Contains(p, "/consensus/") ||
+			strings.HasSuffix(p, "/query") {
+			return PermRead
+		}
 	}
 	return PermWrite
 }
@@ -128,7 +164,7 @@ func (r *TokenRegistry) Middleware(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if q.URL.Path == "/health" {
+		if isPublicHealthPath(q.URL.Path) {
 			next.ServeHTTP(w, q)
 			return
 		}

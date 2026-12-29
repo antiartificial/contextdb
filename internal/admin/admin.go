@@ -34,6 +34,7 @@ import (
 type adminHandler struct {
 	db              *client.DB
 	graph           store.GraphStore
+	tenantFn        func(context.Context) string
 	mux             *http.ServeMux
 	evalMu          sync.Mutex
 	evaluations     map[string]store.GraphStore
@@ -45,10 +46,17 @@ var adminDist embed.FS
 
 // New creates an http.Handler that serves the admin UI at /admin/.
 func New(db *client.DB) http.Handler {
+	return NewWithTenant(db, nil)
+}
+
+// NewWithTenant creates an http.Handler that scopes namespace queries using
+// the caller's tenant extracted by tenantFn when present.
+func NewWithTenant(db *client.DB, tenantFn func(context.Context) string) http.Handler {
 	graph, _, _, _ := db.Stores()
 	h := &adminHandler{
 		db:          db,
 		graph:       graph,
+		tenantFn:    tenantFn,
 		mux:         http.NewServeMux(),
 		evaluations: make(map[string]store.GraphStore),
 	}
@@ -513,6 +521,15 @@ type adminExplainRankRequest struct {
 	MaxDepth    int       `json:"max_depth,omitempty"`
 }
 
+func (h *adminHandler) scopedNamespace(ctx context.Context, ns string) string {
+	if h.tenantFn != nil {
+		if tenant := h.tenantFn(ctx); tenant != "" {
+			return tenant + "/" + ns
+		}
+	}
+	return ns
+}
+
 func (h *adminHandler) handleExplainRank(w http.ResponseWriter, r *http.Request) {
 	var req adminExplainRankRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -524,6 +541,7 @@ func (h *adminHandler) handleExplainRank(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "missing namespace", http.StatusBadRequest)
 		return
 	}
+	ns = h.scopedNamespace(r.Context(), ns)
 	nodeID, err := uuid.Parse(strings.TrimSpace(req.NodeID))
 	if err != nil {
 		http.Error(w, "invalid node_id", http.StatusBadRequest)
@@ -575,12 +593,13 @@ func (h *adminHandler) handleBeliefAudit(w http.ResponseWriter, r *http.Request)
 	if evaluationID != "" {
 		h.evalMu.Lock()
 		graph = h.evaluations[evaluationID]
+		h.evalMu.Unlock()
 		if graph == nil {
-			h.evalMu.Unlock()
 			http.Error(w, "ranking evaluation context not found or expired", http.StatusNotFound)
 			return
 		}
-		defer h.evalMu.Unlock()
+	} else {
+		ns = h.scopedNamespace(r.Context(), ns)
 	}
 	audit, err := observe.AuditBelief(r.Context(), graph, ns, nodeID)
 	if err != nil {
@@ -823,6 +842,7 @@ func (h *adminHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing ns parameter", http.StatusBadRequest)
 		return
 	}
+	ns = h.scopedNamespace(r.Context(), ns)
 	limit := 10
 	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
 		parsed, err := strconv.Atoi(rawLimit)
@@ -924,12 +944,27 @@ func nodeSourceID(node core.Node) string {
 //   - ns: namespace (required)
 //   - asof: ISO 8601 timestamp (required)
 //   - labels: comma-separated label filter (optional)
+func parseAdminLimit(raw string, def, maxVal int) int {
+	if strings.TrimSpace(raw) == "" {
+		return def
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || v <= 0 {
+		return def
+	}
+	if v > maxVal {
+		return maxVal
+	}
+	return v
+}
+
 func (h *adminHandler) handleTimeTravel(w http.ResponseWriter, r *http.Request) {
 	ns := r.URL.Query().Get("ns")
 	if ns == "" {
 		http.Error(w, "missing ns parameter", http.StatusBadRequest)
 		return
 	}
+	ns = h.scopedNamespace(r.Context(), ns)
 
 	asofStr := r.URL.Query().Get("asof")
 	if asofStr == "" {
@@ -947,19 +982,26 @@ func (h *adminHandler) handleTimeTravel(w http.ResponseWriter, r *http.Request) 
 	if l := r.URL.Query().Get("labels"); l != "" {
 		labels = strings.Split(l, ",")
 	}
+	limit := parseAdminLimit(r.URL.Query().Get("limit"), 200, 1000)
 
 	nodes, err := h.graph.ValidAt(r.Context(), ns, asof, labels)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	total := len(nodes)
+	if len(nodes) > limit {
+		nodes = nodes[:limit]
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"namespace": ns,
-		"as_of":     asof.Format(time.RFC3339),
-		"count":     len(nodes),
-		"nodes":     nodes,
+		"namespace":   ns,
+		"as_of":       asof.Format(time.RFC3339),
+		"count":       len(nodes),
+		"total_count": total,
+		"truncated":   total > len(nodes),
+		"nodes":       nodes,
 	})
 }
 
@@ -974,6 +1016,7 @@ func (h *adminHandler) handleDiff(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing ns parameter", http.StatusBadRequest)
 		return
 	}
+	ns = h.scopedNamespace(r.Context(), ns)
 
 	fromStr := r.URL.Query().Get("from")
 	if fromStr == "" {
@@ -998,19 +1041,26 @@ func (h *adminHandler) handleDiff(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid to format (use RFC3339 or YYYY-MM-DD)", http.StatusBadRequest)
 		return
 	}
+	limit := parseAdminLimit(r.URL.Query().Get("limit"), 200, 1000)
 
 	diffs, err := h.graph.Diff(r.Context(), ns, from, to)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	total := len(diffs)
+	if len(diffs) > limit {
+		diffs = diffs[:limit]
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"namespace": ns,
-		"from":      from.Format(time.RFC3339),
-		"to":        to.Format(time.RFC3339),
-		"count":     len(diffs),
-		"changes":   diffs,
+		"namespace":   ns,
+		"from":        from.Format(time.RFC3339),
+		"to":          to.Format(time.RFC3339),
+		"count":       len(diffs),
+		"total_count": total,
+		"truncated":   total > len(diffs),
+		"changes":     diffs,
 	})
 }
