@@ -43,6 +43,18 @@ func TestValidateURLEnforcesAllowlist(t *testing.T) {
 	if _, err := ValidateURL("https://evil.example.net/hook"); err == nil {
 		t.Fatalf("expected non-allowlisted host to fail")
 	}
+	bypasses := []string{
+		"https://api.trusted.org.evil.com/v1/search",
+		"https://api.trusted.org@evil.com/v1/search",
+		"https://api.trusted.org/v1evil/search",
+		"https://api.trusted.org/v1/../admin",
+		"http://0.1.2.3/internal",
+	}
+	for _, bad := range bypasses {
+		if _, err := ValidateURL(bad); err == nil {
+			t.Fatalf("expected allowlist bypass %q to fail", bad)
+		}
+	}
 }
 
 func TestSafeClientBlocksLoopbackAtDialTime(t *testing.T) {

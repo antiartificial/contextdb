@@ -40,13 +40,30 @@ func TestM1_RBACPermissionsAndTenantIsolation(t *testing.T) {
 		t.Fatalf("acme write = %d: %s", w.Code, w.Body.String())
 	}
 
-	// Read-only token must be allowed on POST /retrieve.
+	// Read-only token must be allowed on POST /retrieve and read-only retry GET routes,
+	// and MUST be rejected on POST /v1/namespaces/consensus/write (namespace name collision).
 	w = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/v1/namespaces/app/retrieve", strings.NewReader(`{"text":"secret deploy","top_k":5}`))
 	req.Header.Set("Authorization", "Bearer acme:read:r")
 	restHandler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("read token POST /retrieve = %d: %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/namespaces/consensus/write", strings.NewReader(`{"content":"forged","source_id":"attacker"}`))
+	req.Header.Set("Authorization", "Bearer acme:read:r")
+	restHandler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("read token POST /v1/namespaces/consensus/write = %d, want 403", w.Code)
+	}
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/v1/namespaces/app/review/handoff-webhooks/retry-candidates", nil)
+	req.Header.Set("Authorization", "Bearer acme:read:r")
+	restHandler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("read token GET retry-candidates = %d, want 200: %s", w.Code, w.Body.String())
 	}
 
 	// Read-only token must be forbidden on /debug/pprof/heap and /metrics.

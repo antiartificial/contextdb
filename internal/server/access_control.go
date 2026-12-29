@@ -130,6 +130,19 @@ func isPublicAdminShell(r *http.Request) bool {
 	return p == "/admin" || p == "/admin/" || p == "/admin/debugger" || strings.HasPrefix(p, "/admin/assets/")
 }
 
+func namespaceRoute(p string) (string, bool) {
+	const prefix = "/v1/namespaces/"
+	if !strings.HasPrefix(p, prefix) {
+		return "", false
+	}
+	rest := p[len(prefix):]
+	idx := strings.IndexByte(rest, '/')
+	if idx < 0 || idx+1 >= len(rest) {
+		return "", false
+	}
+	return rest[idx+1:], true
+}
+
 func requiredPermission(r *http.Request) Permission {
 	p := r.URL.Path
 	if p == "/admin" || p == "/admin/" || strings.HasPrefix(p, "/admin/") {
@@ -141,30 +154,36 @@ func requiredPermission(r *http.Request) Permission {
 	if p == "/graphql" {
 		return PermRead
 	}
-	// Operational/admin namespace endpoints require PermAdmin.
-	if strings.Contains(p, "/review/handoff-webhooks/deliver") ||
-		strings.Contains(p, "/review/handoff-webhooks/retry") ||
-		strings.Contains(p, "/acquisition/execute") ||
-		strings.Contains(p, "/acquisition/review/") ||
-		strings.Contains(p, "/review/worker/") ||
-		strings.Contains(p, "/recovery/") ||
-		strings.Contains(p, "/gdpr/") {
-		return PermAdmin
+	if route, ok := namespaceRoute(p); ok {
+		// Operational/admin namespace routes require PermAdmin.
+		if route == "review/handoff-webhooks/deliver" ||
+			route == "review/handoff-webhooks/retry" ||
+			route == "acquisition/execute" ||
+			strings.HasPrefix(route, "acquisition/review/") ||
+			strings.HasPrefix(route, "review/worker/") ||
+			strings.HasPrefix(route, "recovery/") ||
+			strings.HasPrefix(route, "gdpr/") {
+			return PermAdmin
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return PermRead
+		}
+		// Read-only POST query routes require PermRead.
+		if r.Method == http.MethodPost {
+			if route == "retrieve" ||
+				route == "rank/explain" ||
+				route == "gaps" ||
+				route == "acquisition/plan" ||
+				route == "review/handoff-webhooks/plan" ||
+				strings.HasPrefix(route, "consensus/") ||
+				route == "query" {
+				return PermRead
+			}
+		}
+		return PermWrite
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return PermRead
-	}
-	// Read-only POST query routes require PermRead.
-	if r.Method == http.MethodPost {
-		if strings.HasSuffix(p, "/retrieve") ||
-			strings.HasSuffix(p, "/rank/explain") ||
-			strings.HasSuffix(p, "/gaps") ||
-			strings.HasSuffix(p, "/acquisition/plan") ||
-			strings.HasSuffix(p, "/review/handoff-webhooks/plan") ||
-			strings.Contains(p, "/consensus/") ||
-			strings.HasSuffix(p, "/query") {
-			return PermRead
-		}
 	}
 	return PermWrite
 }

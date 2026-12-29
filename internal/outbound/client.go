@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
@@ -24,7 +25,10 @@ const (
 	MaxErrorBodyBytes = 512
 )
 
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	cgnatPrefix       = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetworkPrefix = netip.MustParsePrefix("0.0.0.0/8")
+)
 
 // ClampTimeout returns a bounded timeout in (0, MaxTimeout].
 func ClampTimeout(d, fallback time.Duration) time.Duration {
@@ -143,13 +147,14 @@ func isBlockedAddr(addr netip.Addr) bool {
 		addr.IsLinkLocalMulticast() ||
 		addr.IsMulticast() ||
 		addr.IsUnspecified() ||
+		thisNetworkPrefix.Contains(addr) ||
 		cgnatPrefix.Contains(addr)
 }
 
 func parseAllowlist(raw string) []string {
 	var out []string
 	for _, part := range strings.Split(raw, ",") {
-		if trimmed := strings.ToLower(strings.TrimSpace(part)); trimmed != "" {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			out = append(out, trimmed)
 		}
 	}
@@ -157,16 +162,40 @@ func parseAllowlist(raw string) []string {
 }
 
 func matchesAllowlist(u *url.URL, host string, allowlist []string) bool {
+	if u.User != nil {
+		return false
+	}
 	lowerHost := strings.ToLower(host)
-	lowerURL := strings.ToLower(u.String())
-	for _, rule := range allowlist {
-		if strings.HasPrefix(rule, "http://") || strings.HasPrefix(rule, "https://") {
-			if strings.HasPrefix(lowerURL, rule) {
-				return true
-			}
+	cleanTargetPath := path.Clean("/" + u.Path)
+	for _, rawRule := range allowlist {
+		rule := strings.TrimSpace(rawRule)
+		if rule == "" {
 			continue
 		}
-		if lowerHost == rule || strings.HasSuffix(lowerHost, "."+rule) {
+		lowerRule := strings.ToLower(rule)
+		if strings.HasPrefix(lowerRule, "http://") || strings.HasPrefix(lowerRule, "https://") {
+			parsed, err := url.Parse(rule)
+			if err != nil || parsed.User != nil {
+				continue
+			}
+			if !strings.EqualFold(u.Scheme, parsed.Scheme) {
+				continue
+			}
+			if !strings.EqualFold(host, parsed.Hostname()) {
+				continue
+			}
+			if parsed.Port() != "" && u.Port() != parsed.Port() {
+				continue
+			}
+			if parsed.Path != "" && parsed.Path != "/" {
+				cleanRulePath := path.Clean("/" + parsed.Path)
+				if cleanTargetPath != cleanRulePath && !strings.HasPrefix(cleanTargetPath, strings.TrimSuffix(cleanRulePath, "/")+"/") {
+					continue
+				}
+			}
+			return true
+		}
+		if lowerHost == lowerRule || strings.HasSuffix(lowerHost, "."+lowerRule) {
 			return true
 		}
 	}
