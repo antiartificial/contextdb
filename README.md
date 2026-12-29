@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v0.123.0 changes**](docs/releases/v0.123.0.md) | [**v0.108.0 Recap**](https://antiartificial.github.io/contextdb/releases/v0.108.0) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.0.0 Release**](docs/releases/v1.0.0.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v0.123.0`. contextdb is usable today, but still pre-1.0 while the public API, deployment modes, and SDK contracts continue to settle.
+**Current release:** `v1.0.0`. Production-ready embedded and Postgres-backed memory server with versioned Go, Python, and TypeScript SDKs, bearer RBAC, tenant isolation, and token-budgeted retrieval.
 
 
 ## What & Why
@@ -55,19 +55,19 @@ graph LR
         TS[TypeScript SDK]
     end
 
-    subgraph Server
+    subgraph Server & Security
+        AUTH[Bearer RBAC + Tenant Isolation]
         GRPC[gRPC :7700]
-        REST[REST :7701]
-        GQL[GraphQL /graphql]
-        OBS[Observe :7702]
-        ADMIN[Admin UI]
+        REST[REST + GraphQL :7701]
+        OBS[Observe + Admin UI :7702]
+        SSRF[Outbound SSRF Guard]
     end
 
     subgraph Core Pipeline
-        EMB[Auto-Embedding]
+        EMB[Auto-Embedding + LRU Cache]
         ING[Ingest + Conflict Detection]
-        RET[Retrieval + Reranking]
-        BG[Background Workers]
+        RET[Hybrid Retrieval + Token Budgets]
+        BG[Consolidation + SM-2 Recall]
     end
 
     subgraph Backends
@@ -79,19 +79,20 @@ graph LR
     GO --> GRPC
     PY --> REST
     TS --> REST
-    REST --> GQL
-    GRPC --> EMB
-    REST --> EMB
-    GQL --> RET
+    GRPC --> AUTH
+    REST --> AUTH
+    OBS --> AUTH
+    AUTH --> EMB
     EMB --> ING
     EMB --> RET
+    ING --> SSRF
     ING --> MEM & BAD & PG
     RET --> MEM & BAD & PG
     BG --> MEM & BAD & PG
 
     style GRPC fill:#4a9eff,stroke:#333,color:#fff
     style REST fill:#4a9eff,stroke:#333,color:#fff
-    style GQL fill:#4a9eff,stroke:#333,color:#fff
+    style AUTH fill:#e67e22,stroke:#333,color:#fff
     style MEM fill:#2ecc71,stroke:#333,color:#fff
     style BAD fill:#27ae60,stroke:#333,color:#fff
     style PG fill:#16a085,stroke:#333,color:#fff
@@ -225,7 +226,7 @@ diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 **[GDPR erasure](docs/examples.md#gdpr-erasure-audit-trailed-right-to-be-forgotten)** -- Audit-trailed right-to-erasure across graph, vectors, KV cache, and event log. Retracts nodes, deletes embeddings, invalidates edges, preserves the audit shape. [Example](docs/examples.md#gdpr-erasure-audit-trailed-right-to-be-forgotten). *Typical vector DBs: manual deletion.*
 
-**[Claim federation](docs/examples.md#federation-multi-instance-shared-memory)** -- Gossip-based multi-instance replication using hashicorp/memberlist. Source credibility merges additively in Beta space -- two instances observing the same source is more evidence, not a conflict. [Example](docs/examples.md#federation-multi-instance-shared-memory). *Typical vector DBs: single instance only.*
+**[Token-budgeted retrieval](docs/examples.md#multi-replica-postgres-with-token-budgeted-retrieval)** -- Pack retrieval results within a `max_tokens` context window using `RetrieveBudgeted`, returning exact token usage, omission count, and truncation status. *Typical vector DBs: manual chunk truncation in app code.*
 
 **[Namespace modes](docs/concepts/namespaces.md)** -- `belief_system`, `agent_memory`, `general`, `procedural`. Each ships tuned defaults for scoring weights, decay rates, and compaction. Switch with one parameter. *Typical vector DBs: one-size-fits-all.*
 
@@ -239,7 +240,7 @@ diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 **[Snapshot/restore](docs/deployment/operations.md#snapshot-backup-and-restore)** -- NDJSON export and import per namespace through the Go client and `contextdb snapshot`, including dry-run restore validation. *Typical vector DBs: no portability.*
 
-**[Backup runbook](docs/deployment/backup-runbook.md)** -- Scheduled export, artifact manifest verification, restore rehearsal with promotion checklist, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, and metadata publish, backup marker, doctor verification, and Norn drift checks for live deployments. *Typical vector DBs: backup confidence is usually left to external glue.*
+**[Backup runbook](docs/deployment/backup-runbook.md)** -- Scheduled export, artifact manifest verification, restore rehearsal with promotion checklist, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, metadata publish, backup marker, and doctor verification for live deployments. *Typical vector DBs: backup confidence is usually left to external glue.*
 
 **[Doctor](docs/deployment/operations.md#doctor)** -- `contextdb doctor` checks live REST health, version, feature, migration, backup marker, optional sample write/retrieve readiness, and opt-in local store consistency. *Typical vector DBs: health endpoints rarely expose API compatibility.*
 
@@ -253,7 +254,7 @@ diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 **[Admin UI](docs/api/rest.md#admin-ui)** -- Built-in dashboard on the observe port with ranking evaluation, metrics, baseline deltas, score components, source-trust timelines, contradiction paths, graph/source context, and explain-rank comparison. *Typical vector DBs: external tooling.*
 
-**[Reliability release tooling](docs/releases/v0.108.0.md)** -- CI-backed release health artifacts, Docker-backed Postgres integration, race/soak durability lanes, schema catalog drift annotations, closure bundle manifest verification, public fixture catalogs, and dry-run-first source quarantine. *Typical vector DBs: release confidence is assembled outside the database project.*
+**[Reliability release tooling](docs/releases/v1.0.0.md)** -- CI-backed release health artifacts, Docker-backed Postgres integration, race and durability lanes, Helm chart validation, OpenAPI and SDK parity tests, and dry-run-first source quarantine. *Typical vector DBs: release confidence is assembled outside the database project.*
 
 ## Scoring function
 
@@ -268,9 +269,8 @@ All weights normalised at query time. Different namespace modes ship tuned defau
 | Mode | Backend | Use case |
 |:-----|:--------|:---------|
 | **Embedded** | In-memory or BadgerDB | Dev, testing, sidecars, CLIs |
-| **Standard** | Postgres + pgvector | Production single-node |
+| **Standard** | Postgres + pgvector | Production single-node and multi-replica |
 | **Remote** | gRPC to contextdb server | Microservices, multi-language clients |
-| **Scaled** | Reserved; unavailable | Future high-throughput profile |
 
 ## Deployment
 
@@ -312,7 +312,8 @@ make bench               # Full benchmark suite with HTML report
 
 ```
 contextdb/
-├── cmd/contextdb/           # server entrypoint (gRPC + REST + observe)
+├── api/                     # OpenAPI 3.1 spec and gRPC proto definitions
+├── cmd/contextdb/           # server and CLI entrypoint (serve, doctor, snapshot, eval, worker, connectors, repair)
 ├── internal/
 │   ├── core/                # Node, Edge, Source, ScoreParams
 │   ├── store/               # GraphStore, VectorIndex, KVStore, EventLog
@@ -320,27 +321,30 @@ contextdb/
 │   │   ├── badger/          # BadgerDB + HNSW backend
 │   │   ├── postgres/        # Postgres + pgvector backend
 │   │   └── remote/          # gRPC remote store client
-│   ├── embedding/           # auto-embedding (OpenAI, local, cached)
+│   ├── embedding/           # auto-embedding (OpenAI, local, LRU cache)
 │   ├── extract/             # LLM entity/relation extraction
-│   ├── ingest/              # admission gate, conflict detection, credibility learning
-│   ├── compact/             # RAPTOR compaction, memory consolidation, active recall
+│   ├── ingest/              # admission gate, conflict detection, credibility learning, crash recovery
+│   ├── compact/             # RAPTOR compaction, memory consolidation, SM-2 active recall, GDPR erasure
 │   ├── dsl/                 # query languages (pipe syntax + CQL)
-│   ├── retrieval/           # hybrid retrieval, scoring, reranking
-│   ├── server/              # gRPC + REST + RBAC + auth
-│   ├── admin/               # admin dashboard UI
-│   ├── snapshot/            # NDJSON export/import
+│   ├── retrieval/           # hybrid retrieval, lexical search, scoring, reranking, token budgets
+│   ├── server/              # gRPC + REST + GraphQL + RBAC + tenant isolation + HTTP metrics
+│   ├── outbound/            # dial-time SSRF blocker and URL allowlist enforcement
+│   ├── doctor/              # health, readiness, migration, and backup verification
+│   ├── admin/               # embedded Svelte admin dashboard UI
+│   ├── snapshot/            # lossless NDJSON export/import
 │   ├── namespace/           # mode presets
-│   ├── federation/          # gossip-based claim federation
-│   └── observe/             # metrics, pprof, health
-├── pkg/client/              # Go SDK
+│   └── observe/             # Prometheus metrics, pprof, /healthz, /readyz
+├── pkg/
+│   ├── client/              # Go SDK
+│   └── advanced/            # Embedder and Query DSL public re-exports
 ├── sdk/
-│   ├── python/              # Python SDK (pip install contextdb)
-│   └── typescript/          # TypeScript SDK (npm install contextdb)
+│   ├── python/              # Python SDK (sync + async)
+│   └── typescript/          # TypeScript SDK (ESM)
 ├── bench/
 │   ├── longmemeval/         # LongMemEval benchmark
 │   ├── mteb/                # MTEB retrieval quality
 │   └── adversarial/         # adversarial resistance
-├── deploy/helm/contextdb/   # Helm chart
+├── deploy/helm/contextdb/   # Helm chart (Deployment, HPA, PDB, NetworkPolicy, ServiceMonitor)
 └── docs/                    # Documentation (GitHub Pages)
 ```
 

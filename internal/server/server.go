@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/antiartificial/contextdb/internal/admin"
-	"github.com/antiartificial/contextdb/internal/federation"
 	"github.com/antiartificial/contextdb/internal/observe"
 	"github.com/antiartificial/contextdb/pkg/client"
 )
@@ -32,7 +31,6 @@ type Config struct {
 	GRPCAddr     string // default: "127.0.0.1:7700"
 	RESTAddr     string // default: "127.0.0.1:7701"
 	ObserveAddr  string // default: "127.0.0.1:7702"
-	Federation   federation.Config
 	AuthTokens   string
 	TLSCertFile  string
 	TLSKeyFile   string
@@ -67,7 +65,6 @@ type Server struct {
 	grpcServer *grpc.Server
 	restServer *http.Server
 	obsServer  *http.Server
-	federation *federation.Federation
 }
 
 // New creates a new Server.
@@ -129,21 +126,6 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// Start optional federation before exposing any request listener.
-	if s.config.Federation.Enabled {
-		graph, vecs, _, log := s.db.Stores()
-		f := federation.New(graph, vecs, log, s.config.Federation, s.logger)
-		if err := f.Start(context.Background()); err != nil {
-			_ = grpcLis.Close()
-			_ = restLis.Close()
-			if obsLis != nil {
-				_ = obsLis.Close()
-			}
-			return fmt.Errorf("start federation: %w", err)
-		}
-		s.federation = f
-	}
-
 	// gRPC server
 	grpcOpts = append(grpcOpts,
 		grpc.ChainUnaryInterceptor(s.auth.GRPCInterceptor(), TenantInterceptor()),
@@ -163,9 +145,11 @@ func (s *Server) Start() error {
 
 	// REST server
 	restSvc := NewRESTServer(s.db)
-	restHandler := corsMiddleware(s.config.CORSOrigins,
-		maxBodyBytesMiddleware(s.config.MaxBodyBytes,
-			s.auth.Middleware(TenantMiddleware(restSvc.Handler())),
+	restHandler := httpMetricsMiddleware(s.reg,
+		corsMiddleware(s.config.CORSOrigins,
+			maxBodyBytesMiddleware(s.config.MaxBodyBytes,
+				s.auth.Middleware(TenantMiddleware(restSvc.Handler())),
+			),
 		),
 	)
 	s.restServer = &http.Server{
@@ -296,11 +280,6 @@ func (s *Server) Stop() {
 			defer wg.Done()
 			_ = s.obsServer.Shutdown(ctx)
 		}()
-	}
-
-	if s.federation != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.federation.Stop() }()
 	}
 
 	stopped := make(chan struct{})

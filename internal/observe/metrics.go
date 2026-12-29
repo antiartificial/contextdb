@@ -114,10 +114,45 @@ func (r *Registry) NewHistogram(name, help string, bucketsUs []float64) *Histogr
 	copy(sorted, bucketsUs)
 	sort.Float64s(sorted)
 	h := &Histogram{
-		name:      name,
-		help:      help,
-		buckets:   sorted,
-		counts:    make([]int64, len(sorted)+1), // +1 for +Inf bucket
+		name:    name,
+		help:    help,
+		buckets: sorted,
+		counts:  make([]int64, len(sorted)+1), // +1 for +Inf bucket
+	}
+	r.histograms[name] = h
+	return h
+}
+
+// GetOrNewCounter returns an existing counter with name or registers a new one.
+func (r *Registry) GetOrNewCounter(name, help string) *Counter {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.counters[name]; ok {
+		return c
+	}
+	c := &Counter{name: name, help: help}
+	r.counters[name] = c
+	if expvar.Get(name) == nil {
+		expvar.Publish(name, expvar.Func(func() any { return c.Value() }))
+	}
+	return c
+}
+
+// GetOrNewHistogram returns an existing histogram with name or registers a new one.
+func (r *Registry) GetOrNewHistogram(name, help string, bucketsUs []float64) *Histogram {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h, ok := r.histograms[name]; ok {
+		return h
+	}
+	sorted := make([]float64, len(bucketsUs))
+	copy(sorted, bucketsUs)
+	sort.Float64s(sorted)
+	h := &Histogram{
+		name:    name,
+		help:    help,
+		buckets: sorted,
+		counts:  make([]int64, len(sorted)+1),
 	}
 	r.histograms[name] = h
 	return h

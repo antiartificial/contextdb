@@ -4,7 +4,7 @@ title: Backup Runbook
 
 # Backup Runbook
 
-This runbook wires the existing snapshot, restore preview, backup marker, doctor, and Norn checks into one repeatable backup workflow for a live contextdb namespace.
+This runbook wires snapshot export, restore preview, backup marker, and doctor checks into one repeatable backup workflow for a live contextdb namespace.
 
 ## Daily Flow
 
@@ -274,22 +274,20 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-## Norn Pairing
+## Health Verification
 
-Keep Norn discovery and backup freshness separate but adjacent:
+Pair scheduled backups with a `contextdb doctor` check so stale or missing markers alert before a restore is needed:
 
 ```bash
-contextdb norn drift \
-  --manifest-url "$NORN_MANIFEST_URL" \
-  --endpoint "$CONTEXTDB_REST_URL"
-
 contextdb doctor \
   --url "$CONTEXTDB_REST_URL" \
+  --observe-url "$CONTEXTDB_OBSERVE_URL" \
+  --token "$CONTEXTDB_TOKEN" \
   --backup-marker "$CONTEXTDB_BACKUP_MARKER" \
   --max-backup-age 24h
 ```
 
-Norn drift tells you whether the live service registration still matches the expected endpoint. Doctor tells you whether the registered service is healthy and has recent backup evidence.
+Doctor verifies `/v1/ping`, `/readyz`, schema migrations, and recent backup marker age in one command.
 
 ## Retention
 
@@ -351,7 +349,7 @@ contextdb snapshot lifecycle index diff \
 
 Index diff reports added and removed bundles, retention decision changes, and artifact size or SHA-256 deltas. Any delta exits non-zero so automation can stop before cleanup or promotion.
 
-Publish backup catalog metadata to an ops endpoint when you want Norn-adjacent visibility without uploading backup contents:
+Publish backup catalog metadata to an ops endpoint without uploading backup contents:
 
 ```bash
 contextdb snapshot lifecycle index publish \
@@ -360,7 +358,7 @@ contextdb snapshot lifecycle index publish \
   --report
 ```
 
-The default is a dry run. The JSON report includes bundle timestamps, retention decisions, artifact counts, and indexed byte/hash coverage, but not NDJSON backup contents. Use `--execute --token "$NORN_TOKEN"` only when the receiving endpoint is ready for writes. Add `--receipt-out "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json"` during an executed repair when you need durable evidence of the catalog replacement. Later, verify that receipt against the local lifecycle index with `contextdb snapshot lifecycle index publish receipt verify --receipt PATH --in PATH --report`.
+The default is a dry run. The JSON report includes bundle timestamps, retention decisions, artifact counts, and indexed byte/hash coverage, but not NDJSON backup contents. Use `--execute --token "$CONTEXTDB_PUBLISH_TOKEN"` only when the receiving endpoint is ready for writes. Add `--receipt-out "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json"` during an executed repair when you need durable evidence of the catalog replacement. Later, verify that receipt against the local lifecycle index with `contextdb snapshot lifecycle index publish receipt verify --receipt PATH --in PATH --report`.
 
 Compare the local backup catalog metadata with the published ops payload:
 
@@ -368,7 +366,7 @@ Compare the local backup catalog metadata with the published ops payload:
 contextdb snapshot lifecycle index publish drift \
   --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" \
   --published-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" \
-  --token "$NORN_TOKEN" \
+  --token "$CONTEXTDB_PUBLISH_TOKEN" \
   --report
 ```
 
@@ -380,7 +378,7 @@ Check that the published backup catalog is fresh enough for operations dashboard
 contextdb snapshot lifecycle index publish freshness \
   --published-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" \
   --max-age 24h \
-  --token "$NORN_TOKEN" \
+  --token "$CONTEXTDB_PUBLISH_TOKEN" \
   --report
 ```
 

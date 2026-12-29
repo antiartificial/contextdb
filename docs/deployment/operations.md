@@ -57,7 +57,7 @@ contextdb doctor --backup-marker /var/lib/contextdb/.last-backup --max-backup-ag
 
 The JSON report includes a `backup_readiness` check with the observed marker age.
 
-If your lifecycle index metadata is published for Norn or another ops surface, add a published catalog freshness check to the same doctor report:
+If your lifecycle index metadata is published to an ops endpoint, add a published catalog freshness check to the same doctor report:
 
 ```bash
 contextdb doctor \
@@ -223,6 +223,6 @@ contextdb snapshot receipt verify \
 
 Receipt verification compares schema versions, backup identity, import namespace consistency, and node/edge/source record counts.
 
-For a complete scheduled workflow that pairs export, restore preview, marker checks, launchd/systemd timers, and Norn drift checks, see the [Backup Runbook](backup-runbook).
+For a complete scheduled workflow that pairs export, restore preview, marker checks, and launchd/systemd timers, see the [Backup Runbook](backup-runbook).
 
 Future doctor slices should add deeper store/index consistency checks.

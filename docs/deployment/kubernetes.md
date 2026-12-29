@@ -22,7 +22,7 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/antiartificial/contextdb
-  tag: "latest"
+  tag: "" # defaults to Chart.AppVersion (1.0.0)
   pullPolicy: IfNotPresent
 
 service:
@@ -43,6 +43,8 @@ config:
   mode: "embedded"
   dataDir: "/data"
   logLevel: "info"
+  logFormat: "json"
+  maxBodyBytes: ""
 
 persistence:
   enabled: true
@@ -108,6 +110,30 @@ ingress:
     - secretName: contextdb-tls
       hosts:
         - contextdb.example.com
+```
+
+## Production add-ons (TLS, PDB, NetworkPolicy, ServiceMonitor)
+
+Enable optional day-2 Kubernetes resources in `values.yaml`:
+
+```yaml
+tls:
+  enabled: true
+  existingSecret: "contextdb-server-tls"
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  ingressNamespaces:
+    - app-prod
+    - monitoring
+
+serviceMonitor:
+  enabled: true
+  interval: "30s"
 ```
 
 ## Exposed ports

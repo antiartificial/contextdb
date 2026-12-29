@@ -43,14 +43,14 @@ Check that the dry-run report points to the expected endpoint, generated timesta
 | Token is scoped to catalog metadata publish | Limits blast radius if the token is reused by automation |
 | A fresh dry-run report was saved | Gives operators review evidence before the write |
 
-When all checks pass, add `--execute --token "$NORN_TOKEN"`:
+When all checks pass, add `--execute --token "$CONTEXTDB_PUBLISH_TOKEN"`:
 
 ```bash
 contextdb snapshot lifecycle index publish \
   --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" \
   --publish-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISH_URL" \
   --execute \
-  --token "$NORN_TOKEN" \
+  --token "$CONTEXTDB_PUBLISH_TOKEN" \
   --receipt-out "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json" \
   --report
 ```
@@ -86,7 +86,7 @@ Use this lane when a published backup catalog incident needs one copyable checkl
 | 1. Diagnose freshness | `contextdb doctor --published-backup-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" --max-published-backup-age 24h --report` | Published catalog age is visible in the combined doctor report |
 | 2. Diagnose drift | `contextdb doctor --published-backup-index "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --published-backup-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" --report` | Drift details and `recommended_publish_command` are captured before repair |
 | 3. Save dry-run publish output | `contextdb snapshot lifecycle index publish --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --publish-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISH_URL" --report` | Operator review confirms the payload, endpoint, bundle counts, retention decisions, and indexed bytes |
-| 4. Execute with a receipt | `contextdb snapshot lifecycle index publish --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --publish-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISH_URL" --execute --token "$NORN_TOKEN" --receipt-out "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json" --report` | The repair write has a durable receipt with status, response, payload hash, and catalog payload |
+| 4. Execute with a receipt | `contextdb snapshot lifecycle index publish --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --publish-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISH_URL" --execute --token "$CONTEXTDB_PUBLISH_TOKEN" --receipt-out "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json" --report` | The repair write has a durable receipt with status, response, payload hash, and catalog payload |
 | 5. Verify the receipt directly | `contextdb snapshot lifecycle index publish receipt verify --receipt "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json" --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --report` | The receipt still matches the local lifecycle index payload |
 | 6. Verify the receipt in doctor | `contextdb doctor --published-backup-index "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --published-backup-receipt "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json" --report` | `published_backup_receipt_verify` is green beside other health checks |
 | 7. Confirm published state | `contextdb doctor --published-backup-index "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" --published-backup-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" --max-published-backup-age 24h --report` | Freshness and drift are clear after the repair |
@@ -120,7 +120,7 @@ contextdb snapshot lifecycle index publish \
   --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" \
   --publish-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISH_URL" \
   --execute \
-  --token "$NORN_TOKEN" \
+  --token "$CONTEXTDB_PUBLISH_TOKEN" \
   --receipt-out "$CONTEXTDB_REPAIR_BUNDLE/04-publish-receipt.json" \
   --report > "$CONTEXTDB_REPAIR_BUNDLE/04-publish-execute.json"
 
@@ -168,13 +168,13 @@ After execution, rerun drift and freshness checks:
 contextdb snapshot lifecycle index publish drift \
   --in "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" \
   --published-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" \
-  --token "$NORN_TOKEN" \
+  --token "$CONTEXTDB_PUBLISH_TOKEN" \
   --report
 
 contextdb snapshot lifecycle index publish freshness \
   --published-url "$CONTEXTDB_LIFECYCLE_INDEX_PUBLISHED_URL" \
   --max-age 24h \
-  --token "$NORN_TOKEN" \
+  --token "$CONTEXTDB_PUBLISH_TOKEN" \
   --report
 ```
 

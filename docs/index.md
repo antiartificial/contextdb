@@ -114,19 +114,19 @@ graph LR
         TS[TypeScript SDK]
     end
 
-    subgraph Server
+    subgraph Server & Security
+        AUTH[Bearer RBAC + Tenant Isolation]
         GRPC[gRPC :7700]
-        REST[REST :7701]
-        GQL[GraphQL /graphql]
-        OBS[Observe :7702]
-        ADMIN[Admin UI]
+        REST[REST + GraphQL :7701]
+        OBS[Observe + Admin UI :7702]
+        SSRF[Outbound SSRF Guard]
     end
 
     subgraph Core
-        EMB[Auto-Embedding]
+        EMB[Auto-Embedding + LRU Cache]
         ING[Ingest + Conflict Detection]
-        RET[Retrieval + Reranking]
-        BG[Consolidation + Recall]
+        RET[Hybrid Retrieval + Token Budgets]
+        BG[Consolidation + SM-2 Recall]
     end
 
     subgraph Backends
@@ -138,19 +138,20 @@ graph LR
     GO --> GRPC
     PY --> REST
     TS --> REST
-    REST --> GQL
-    GRPC --> EMB
-    REST --> EMB
-    GQL --> RET
+    GRPC --> AUTH
+    REST --> AUTH
+    OBS --> AUTH
+    AUTH --> EMB
     EMB --> ING
     EMB --> RET
+    ING --> SSRF
     ING --> MEM & BAD & PG
     RET --> MEM & BAD & PG
     BG --> MEM & BAD & PG
 
     style GRPC fill:#4a9eff,stroke:#333,color:#fff
     style REST fill:#4a9eff,stroke:#333,color:#fff
-    style GQL fill:#4a9eff,stroke:#333,color:#fff
+    style AUTH fill:#e67e22,stroke:#333,color:#fff
     style MEM fill:#2ecc71,stroke:#333,color:#fff
     style BAD fill:#27ae60,stroke:#333,color:#fff
     style PG fill:#16a085,stroke:#333,color:#fff
@@ -204,7 +205,7 @@ All weights are normalised at query time. You supply `alpha` (decay rate) and th
 | [Background workers](architecture/background-workers) | Memory consolidation and active recall |
 | [RBAC](concepts/rbac) | Token-based read/write/admin permissions per tenant |
 | [Snapshot/restore](api/go-sdk#export--import) | NDJSON namespace export and import |
-| [Backup runbook](deployment/backup-runbook) | Scheduled export, artifact manifest verification, restore rehearsal, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, and metadata publish, backup marker, doctor, and Norn check flow |
+| [Backup runbook](deployment/backup-runbook) | Scheduled export, artifact manifest verification, restore rehearsal, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, metadata publish, backup marker, and doctor verification |
 | [Python SDK](api/python-sdk) | Sync and async REST client for Python applications |
 | [TypeScript SDK](api/typescript-sdk) | ESM REST client for TypeScript/Node.js applications |
 | [Benchmarks](benchmarks) | MTEB, adversarial, LongMemEval, sourced evals, fitness suite |
@@ -223,7 +224,7 @@ Features that make AI memory auditable and trustworthy:
 | [Calibration](concepts/epistemics#calibration) | Brier score, ECE, Platt scaling. Confidence becomes calibrated probability |
 | [GDPR erasure](concepts/epistemics#gdpr-erasure) | Audit-trailed right-to-erasure across graph, vectors, KV, and event log |
 | [Interference detection](concepts/epistemics#interference-detection) | Low-credibility sources can't erode well-established claims |
-| [Claim federation](examples#federation-multi-instance-shared-memory) | Gossip-based multi-instance replication with Beta-space credibility merge |
+| [Token-budgeted retrieval](examples#multi-replica-postgres-with-token-budgeted-retrieval) | Pack top results within a `max_tokens` context window with exact token accounting |
 | [Cascade retraction](examples#cascade-retraction-when-a-source-claim-is-wrong) | Non-destructive "I take this back" that cascades through derived claims |
 | [Active learning](concepts/epistemics#active-learning) | System recommends what information to acquire next |
 | [Query DSL](api/dsl) | Pipe syntax and CQL with temporal, graph, and weight clauses |
