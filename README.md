@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.3.0 Release**](docs/releases/v1.3.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.4.0 Release**](docs/releases/v1.4.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.3.0`. Production-ready embedded and Postgres-backed epistemic memory server with staged agent memory branches, tamper-evident provenance chains, scheduled Platt calibration, native MCP server (`contextdb mcp serve`), LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, SSE + gRPC belief streams, and bearer RBAC.
+**Current release:** `v1.4.0`. Production-ready embedded and Postgres-backed epistemic memory server with OIDC/JWKS auth, rotatable API keys, KMS envelope encryption, signed GDPR erasure certificates, Admin UI v2 (graph explorer, DSL workbench, quarantine triage), staged agent memory branches, tamper-evident provenance chains, scheduled Platt calibration, native MCP server (`contextdb mcp serve`), framework adapters, and SSE + gRPC belief streams.
 
 
 ## What & Why

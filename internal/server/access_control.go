@@ -14,9 +14,31 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// TokenRegistry is opt-in authentication. Tokens are exact configured values,
-// never merely syntactically valid bearer strings.
-type TokenRegistry struct{ tokens []Token }
+// TokenRegistry is opt-in authentication supporting static tokens, OIDC/JWT
+// (JWKS) verification, and dynamic revocable API keys.
+type TokenRegistry struct {
+	tokens  []Token
+	oidc    *OIDCVerifier
+	apiKeys *APIKeyStore
+}
+
+// WithOIDC attaches a JWKS-backed OIDC/JWT verifier to the registry.
+func (r *TokenRegistry) WithOIDC(v *OIDCVerifier) *TokenRegistry {
+	if r == nil {
+		r = &TokenRegistry{}
+	}
+	r.oidc = v
+	return r
+}
+
+// WithAPIKeyStore attaches a dynamic KV-backed API key store to the registry.
+func (r *TokenRegistry) WithAPIKeyStore(s *APIKeyStore) *TokenRegistry {
+	if r == nil {
+		r = &TokenRegistry{}
+	}
+	r.apiKeys = s
+	return r
+}
 
 func NewTokenRegistry(raw string) (*TokenRegistry, error) {
 	if strings.TrimSpace(raw) == "" {
@@ -52,7 +74,7 @@ func (r *TokenRegistry) GRPCInterceptor() grpc.UnaryServerInterceptor {
 		if len(v) == 0 || !strings.HasPrefix(v[0], "Bearer ") {
 			return nil, status.Error(codes.Unauthenticated, "unauthorized")
 		}
-		tok, ok := r.authenticate(strings.TrimPrefix(v[0], "Bearer "))
+		tok, ok := r.authenticate(ctx, strings.TrimPrefix(v[0], "Bearer "))
 		if !ok {
 			return nil, status.Error(codes.PermissionDenied, "forbidden")
 		}
@@ -89,7 +111,7 @@ func (r *TokenRegistry) GRPCStreamInterceptor() grpc.StreamServerInterceptor {
 		if len(v) == 0 || !strings.HasPrefix(v[0], "Bearer ") {
 			return status.Error(codes.Unauthenticated, "unauthorized")
 		}
-		tok, ok := r.authenticate(strings.TrimPrefix(v[0], "Bearer "))
+		tok, ok := r.authenticate(ss.Context(), strings.TrimPrefix(v[0], "Bearer "))
 		if !ok {
 			return status.Error(codes.PermissionDenied, "forbidden")
 		}
@@ -109,10 +131,20 @@ type authStream struct {
 }
 
 func (s *authStream) Context() context.Context { return s.ctx }
-func (r *TokenRegistry) authenticate(raw string) (Token, bool) {
+func (r *TokenRegistry) authenticate(ctx context.Context, raw string) (Token, bool) {
 	for _, t := range r.tokens {
 		if len(raw) == len(t.Raw) && subtle.ConstantTimeCompare([]byte(raw), []byte(t.Raw)) == 1 {
 			return t, true
+		}
+	}
+	if r.apiKeys != nil && strings.HasPrefix(raw, "cdb_") {
+		if tok, ok := r.apiKeys.Authenticate(ctx, raw); ok {
+			return tok, true
+		}
+	}
+	if r.oidc != nil && strings.Count(raw, ".") == 2 {
+		if tok, err := r.oidc.Verify(ctx, raw); err == nil {
+			return tok, true
 		}
 	}
 	return Token{}, false
@@ -145,7 +177,7 @@ func namespaceRoute(p string) (string, bool) {
 
 func requiredPermission(r *http.Request) Permission {
 	p := r.URL.Path
-	if p == "/admin" || p == "/admin/" || strings.HasPrefix(p, "/admin/") {
+	if p == "/admin" || p == "/admin/" || strings.HasPrefix(p, "/admin/") || strings.HasPrefix(p, "/v1/admin/") {
 		return PermAdmin
 	}
 	if p == "/metrics" || strings.HasPrefix(p, "/debug/") {
@@ -202,7 +234,7 @@ func (r *TokenRegistry) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		tok, ok := r.authenticate(strings.TrimPrefix(auth, "Bearer "))
+		tok, ok := r.authenticate(q.Context(), strings.TrimPrefix(auth, "Bearer "))
 		if !ok || !tok.HasPermission(requiredPermission(q)) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return

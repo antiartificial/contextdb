@@ -354,6 +354,26 @@ paths:
       summary: Fit Platt calibration curve from validate/refute feedback events
       responses:
         "200": { description: Newly fitted calibration snapshot }
+  /v1/admin/keys:
+    post:
+      summary: Issue a dynamic revocable API key for the caller's tenant (requires admin)
+      responses:
+        "201": { description: Issued one-time key and redacted record }
+    get:
+      summary: List redacted dynamic API keys for the caller's tenant (requires admin)
+      responses:
+        "200": { description: Redacted key list }
+  /v1/admin/keys/{id}:
+    delete:
+      summary: Immediately revoke a dynamic API key by ID (requires admin)
+      responses:
+        "200": { description: Revoked key record }
+  /v1/gdpr/certificates/verify:
+    post:
+      summary: Verify a signed GDPR erasure certificate
+      responses:
+        "200": { description: Valid erasure certificate }
+        "409": { description: Tampered payload or invalid signature }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation

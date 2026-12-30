@@ -82,6 +82,7 @@ func NewWithTenant(db *client.DB, tenantFn func(context.Context) string) http.Ha
 	h.mux.HandleFunc("GET /admin/api/recovery/pending", h.handleRecoveryPending)
 	h.mux.HandleFunc("POST /admin/api/recovery/reconcile", h.handleRecoveryReconcile)
 	h.mux.HandleFunc("POST /admin/api/feedback", h.handleFeedback)
+	h.registerV2Routes()
 
 	return h
 }
@@ -1080,8 +1081,10 @@ func (h *adminHandler) handleReviewQueue(w http.ResponseWriter, r *http.Request)
 	ns = h.scopedNamespace(r.Context(), ns)
 	limit := parseAdminLimit(r.URL.Query().Get("limit"), 50, 200)
 	items, err := h.db.Namespace(ns, "").ReviewQueue(r.Context(), client.ReviewQueueRequest{
-		Status: strings.TrimSpace(r.URL.Query().Get("status")),
-		Limit:  limit,
+		Status:   strings.TrimSpace(r.URL.Query().Get("status")),
+		Owner:    strings.TrimSpace(r.URL.Query().Get("owner")),
+		SourceID: strings.TrimSpace(r.URL.Query().Get("source_id")),
+		Limit:    limit,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
