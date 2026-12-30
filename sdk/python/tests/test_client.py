@@ -286,3 +286,46 @@ def test_parity_methods_and_budgeted_retrieve_escape_namespaces():
     assert requests[3].url.raw_path.decode() == "/v1/namespaces/team%2Fa%20b/query"
     assert requests[4].url.raw_path.decode().startswith("/v1/namespaces/team%2Fa%20b/belief-diff")
     assert requests[5].url.raw_path.decode() == "/v1/namespaces/team%2Fa%20b/gdpr/erase"
+
+
+def test_v13_branches_provenance_audit_and_calibration():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        path = request.url.path
+        if path.endswith("/branches/exp-1/write"):
+            return httpx.Response(200, json={"node_id": "b1", "admitted": True})
+        if path.endswith("/branches/exp-1/retrieve"):
+            return httpx.Response(200, json={"count": 1, "results": [{"id": "b1", "namespace": "ops", "labels": ["Claim"], "properties": {"text": "draft"}, "score": 0.8}]})
+        if path.endswith("/branches/exp-1/diff"):
+            return httpx.Response(200, json={"branch_id": "exp-1", "staged_count": 1, "conflicts": []})
+        if path.endswith("/branches/exp-1/promote"):
+            return httpx.Response(409, json={"promoted": False, "conflicts": [{"reason": "polarity"}]})
+        if path.endswith("/branches/exp-1") and request.method == "DELETE":
+            return httpx.Response(200, json={"discarded": 1, "branch_id": "exp-1"})
+        if path.endswith("/audit/verify"):
+            return httpx.Response(409, json={"valid": False, "broken_index": 2})
+        if path.endswith("/calibration/fit"):
+            return httpx.Response(200, json={"fitted": True, "brier_after": 0.12})
+        if path.endswith("/calibration"):
+            return httpx.Response(200, json={"fitted": True, "brier_after": 0.12})
+        return httpx.Response(200, json={"node_id": "n1", "admitted": True})
+
+    with httpx.Client(base_url="https://api.example", transport=httpx.MockTransport(handler)) as http_client:
+        ns = Namespace(http_client, "ops", "general")
+        ns.write(content="fact", source_id="s1", provenance={"agent_id": "a1", "tool_call_id": "tc-1"})
+        bw = ns.branch_write("exp-1", content="draft", source_id="a1", provenance={"agent_id": "a1"})
+        assert bw.node_id == "b1"
+        assert len(ns.branch_retrieve("exp-1", text="draft")) == 1
+        assert ns.branch_diff("exp-1")["staged_count"] == 1
+        assert ns.branch_promote("exp-1")["promoted"] is False
+        assert ns.branch_discard("exp-1", reason="abort")["discarded"] == 1
+        assert ns.verify_audit_chain()["valid"] is False
+        assert ns.fit_calibration()["fitted"] is True
+        assert ns.calibration()["brier_after"] == 0.12
+
+    assert json.loads(requests[0].content)["provenance"]["agent_id"] == "a1"
+    assert requests[1].url.path == "/v1/namespaces/ops/branches/exp-1/write"
+    assert requests[5].method == "DELETE"
+    assert requests[6].url.path == "/v1/namespaces/ops/audit/verify"

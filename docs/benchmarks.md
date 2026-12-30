@@ -72,6 +72,20 @@ go test ./internal/retrieval -run '^$' -bench BenchmarkP0Retrieval -benchmem
 
 This is a regression fixture, not a benchmark of natural-language understanding. The query vectors are prescribed, the source-dispute case uses node confidence as a stand-in for already assessed source trust, and the contradiction case measures retrieval ordering rather than conflict explanation. Durations from one local run depend on host load and corpus size; compare repeated runs on the same host before drawing a latency conclusion. The test covers memory and BadgerDB; Postgres and remote backend parity still require an integration environment with the matching schema and vector extension. The older `contextdb eval ranking` snapshots use a different corpus and remain comparable to their own historical baselines.
 
+## ContextDB vs Plain Cosine RAG Scoreboard
+
+Reproduce the head-to-head epistemic comparison against cosine-only vector RAG (`bench/scoreboard_test.go`):
+
+```bash
+go test -v ./bench -run TestBenchmarkScoreboardContextDBVsPlainRAG -count=1
+```
+
+| Track (10 scenarios each) | Plain Cosine RAG Top-1 | ContextDB Top-1 | Delta |
+|:--------------------------|-----------------------:|----------------:|------:|
+| Source-poisoning resistance | 0.0% | 100.0% | +100.0 pp |
+| Temporal shift accuracy | 0.0% | 100.0% | +100.0 pp |
+| Feedback & utility ranking | 0.0% | 100.0% | +100.0 pp |
+
 ## MTEB retrieval quality
 
 The MTEB benchmark (`bench/mteb/`) evaluates retrieval quality using standard information retrieval metrics:

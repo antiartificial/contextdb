@@ -129,6 +129,7 @@ func runServe(args []string) {
 	consolidationInterval := fs.Duration("consolidation-interval", parseEnvDuration("CONTEXTDB_CONSOLIDATION_INTERVAL", 30*time.Minute), "background consolidation interval (negative disables)")
 	recallInterval := fs.Duration("recall-interval", parseEnvDuration("CONTEXTDB_RECALL_INTERVAL", 1*time.Hour), "background SM-2 recall interval (negative disables)")
 	compactionInterval := fs.Duration("compaction-interval", parseEnvDuration("CONTEXTDB_COMPACTION_INTERVAL", 5*time.Minute), "background RAPTOR compaction interval (negative disables)")
+	calibrationInterval := fs.Duration("calibration-interval", parseEnvDuration("CONTEXTDB_CALIBRATION_INTERVAL", 1*time.Hour), "background Platt calibration interval (negative disables)")
 
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
@@ -185,6 +186,7 @@ func runServe(args []string) {
 			ConsolidationInterval: *consolidationInterval,
 			RecallInterval:        *recallInterval,
 			CompactionInterval:    *compactionInterval,
+			CalibrationInterval:   *calibrationInterval,
 		}
 	}
 
@@ -220,8 +222,9 @@ func runServerLifecycle(opts client.Options, cfg server.Config, workerCfg *compa
 
 	var sup *compact.Supervisor
 	if workerCfg != nil {
-		graph, vecs, _, evlog := db.Stores()
+		graph, vecs, kv, evlog := db.Stores()
 		sc := *workerCfg
+		sc.KV = kv
 		sc.Registry = db.Registry()
 		sup = compact.NewSupervisor(graph, vecs, evlog, sc, logger)
 		sup.Start(context.Background())

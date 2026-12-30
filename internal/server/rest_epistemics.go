@@ -12,6 +12,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/dsl"
 	"github.com/antiartificial/contextdb/internal/retrieval"
+	"github.com/antiartificial/contextdb/internal/store"
 )
 
 func (s *RESTServer) handleDSLQuery(w http.ResponseWriter, r *http.Request) {
@@ -120,4 +121,46 @@ func (s *RESTServer) handleRetractNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *RESTServer) handleAuditVerify(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	_, _, _, evlog := s.db.Stores()
+	report, err := store.VerifyAuditChain(r.Context(), evlog, ns)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	status := http.StatusOK
+	if !report.Valid {
+		status = http.StatusConflict
+	}
+	writeJSON(w, status, report)
+}
+
+func (s *RESTServer) handleGetCalibration(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	_, _, kv, _ := s.db.Stores()
+	snap, err := compact.LoadCalibrationSnapshot(r.Context(), kv, ns)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if snap == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"namespace": ns, "fitted": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *RESTServer) handleFitCalibration(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	_, _, kv, evlog := s.db.Stores()
+	worker := compact.NewCalibrationWorker(evlog, kv, 10, nil)
+	snap, err := worker.FitNamespace(r.Context(), ns)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
 }

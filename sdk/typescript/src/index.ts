@@ -6,6 +6,8 @@ export type {
   OpenAIAgentsMemoryOptions,
 } from './adapters/index.js';
 export type {
+  Provenance,
+  BranchPromoteOptions,
   WriteRequest,
   WriteResult,
   RetrieveRequest,

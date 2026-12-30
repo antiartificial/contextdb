@@ -176,6 +176,7 @@ func requiredPermission(r *http.Request) Permission {
 				route == "acquisition/plan" ||
 				route == "review/handoff-webhooks/plan" ||
 				strings.HasPrefix(route, "consensus/") ||
+				(strings.HasPrefix(route, "branches/") && strings.HasSuffix(route, "/retrieve")) ||
 				route == "query" {
 				return PermRead
 			}

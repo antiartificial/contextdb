@@ -1,4 +1,6 @@
 import type {
+  Provenance,
+  BranchPromoteOptions,
   WriteRequest,
   WriteResult,
   RetrieveRequest,
@@ -139,6 +141,7 @@ export class Namespace {
     if (req.memType) body.mem_type = req.memType;
     if (req.dedup) body.dedup = req.dedup;
     if (req.skipDedup) body.skip_dedup = req.skipDedup;
+    if (req.provenance) body.provenance = req.provenance;
 
     const resp = await this.fetch(this.nsUrl('/write'), {
       method: 'POST',
@@ -596,6 +599,110 @@ export class Namespace {
     if (!resp.ok) throw new Error(`acquisitionRetryRecommendations failed: ${resp.status}`);
     const data = await resp.json();
     return data.recommendations ?? [];
+  }
+
+  /** Stage a claim inside an isolated agent memory branch. */
+  async branchWrite(branchId: string, req: WriteRequest): Promise<WriteResult> {
+    const body: Record<string, unknown> = {
+      mode: this.mode,
+      content: req.content ?? '',
+      source_id: req.sourceId ?? '',
+    };
+    if (req.labels) body.labels = req.labels;
+    if (req.properties) body.properties = req.properties;
+    if (req.vector) body.vector = req.vector;
+    if (req.modelId) body.model_id = req.modelId;
+    if (req.confidence) body.confidence = req.confidence;
+    if (req.validFrom) body.valid_from = req.validFrom;
+    if (req.dedup) body.dedup = req.dedup;
+    if (req.skipDedup) body.skip_dedup = req.skipDedup;
+    if (req.provenance) body.provenance = req.provenance;
+
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/write`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(`branchWrite failed: ${resp.status}`);
+    const data = await resp.json();
+    return {
+      nodeId: data.node_id ?? '',
+      admitted: data.admitted ?? false,
+      reason: data.reason,
+      conflictIds: data.conflict_ids,
+    };
+  }
+
+  /** Retrieve merged base and staged branch claims. */
+  async branchRetrieve(branchId: string, req: RetrieveRequest): Promise<Result[]> {
+    const body = { ...this.buildRetrieveBody(req), mode: this.mode };
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/retrieve`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(`branchRetrieve failed: ${resp.status}`);
+    const data = await resp.json();
+    return (data.results ?? []).map(mapResult);
+  }
+
+  /** Inspect staged branch nodes, conflicts, and interference blocks. */
+  async branchDiff(branchId: string): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/diff?mode=${encodeURIComponent(this.mode)}`));
+    if (!resp.ok) throw new Error(`branchDiff failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Promote staged branch claims into the base namespace (returns body on 200 or 409). */
+  async branchPromote(branchId: string, opts: BranchPromoteOptions = {}): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {};
+    if (opts.allowConflicts) body.allow_conflicts = true;
+    if (opts.allowInterference) body.allow_interference = true;
+    if (opts.actor) body.actor = opts.actor;
+    if (opts.reason) body.reason = opts.reason;
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/promote?mode=${encodeURIComponent(this.mode)}`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok && resp.status !== 409) throw new Error(`branchPromote failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Discard all staged claims in a branch. */
+  async branchDiscard(branchId: string, reason = ''): Promise<Record<string, unknown>> {
+    const params = new URLSearchParams({ mode: this.mode });
+    if (reason) params.set('reason', reason);
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}?${params.toString()}`), {
+      method: 'DELETE',
+    });
+    if (!resp.ok) throw new Error(`branchDiscard failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Verify the hash-chained tamper-evident audit log (returns report on 200 or 409). */
+  async verifyAuditChain(): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(this.nsUrl('/audit/verify'));
+    if (!resp.ok && resp.status !== 409) throw new Error(`verifyAuditChain failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Fetch the latest persisted confidence calibration snapshot. */
+  async calibration(): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(this.nsUrl('/calibration'));
+    if (!resp.ok) throw new Error(`calibration failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Trigger an on-demand Platt calibration fit for this namespace. */
+  async fitCalibration(): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(this.nsUrl('/calibration/fit'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!resp.ok) throw new Error(`fitCalibration failed: ${resp.status}`);
+    return resp.json();
   }
 
   /** Subscribe to live Server-Sent Events for belief changes and contradiction alerts. */
