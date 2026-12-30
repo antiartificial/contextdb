@@ -119,6 +119,14 @@ type Options struct {
 	// index on vector_entries.embedding for vectors of this fixed dimension (1..2000).
 	// Zero keeps exact SQL cosine search without creating an HNSW index.
 	PostgresHNSWDims int
+
+	// KMSProvider enables tenant-scoped AES-256-GCM envelope encryption for
+	// sensitive node properties across Memory, BadgerDB, and Postgres stores.
+	KMSProvider store.KMSProvider
+
+	// KMSMasterKey is a convenience local master key (raw, hex, or base64) used
+	// when KMSProvider is nil.
+	KMSMasterKey string
 }
 
 func (o *Options) withDefaults() Options {
@@ -181,8 +189,28 @@ func Open(opts Options) (*DB, error) {
 	if err := db.connect(); err != nil {
 		return nil, fmt.Errorf("contextdb open: %w", err)
 	}
+	if err := db.wrapEnvelopeEncryption(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("contextdb open encryption: %w", err)
+	}
 
 	return db, nil
+}
+
+func (db *DB) wrapEnvelopeEncryption() error {
+	kms := db.opts.KMSProvider
+	if kms == nil && strings.TrimSpace(db.opts.KMSMasterKey) != "" {
+		local, err := store.NewLocalKMSProvider("local-master", db.opts.KMSMasterKey)
+		if err != nil {
+			return err
+		}
+		kms = local
+	}
+	if kms == nil || db.graph == nil {
+		return nil
+	}
+	db.graph = store.NewEncryptedGraphStore(db.graph, db.kv, kms)
+	return nil
 }
 
 // MustOpen is like Open but panics on error. Useful in main() and tests.

@@ -1,7 +1,7 @@
 {
   "name": "contextdb-workspace",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "ContextDB documentation and embedded Admin UI build workspace",
   "directories": {
     "doc": "docs"

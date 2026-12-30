@@ -59,6 +59,13 @@ auth:
   tokens: ""
   existingSecret: ""
   existingSecretKey: "CONTEXTDB_AUTH_TOKENS"
+  dynamicApiKeys: false
+  oidc:
+    issuer: ""
+    audience: ""
+    jwksUrl: ""
+    tenantClaim: "tenant"
+    permissionsClaim: "permissions"
 
 persistence:
   enabled: true

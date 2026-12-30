@@ -32,6 +32,8 @@ type Config struct {
 	RESTAddr       string // default: "127.0.0.1:7701"
 	ObserveAddr    string // default: "127.0.0.1:7702"
 	AuthTokens     string
+	OIDC           OIDCConfig
+	DynamicAPIKeys bool
 	TLSCertFile    string
 	TLSKeyFile     string
 	CORSOrigins    []string
@@ -93,6 +95,23 @@ func (s *Server) Start() error {
 		var err error
 		if s.auth, err = NewTokenRegistry(s.config.AuthTokens); err != nil {
 			return fmt.Errorf("configure auth: %w", err)
+		}
+	}
+	if s.config.OIDC.Enabled() {
+		v, err := NewOIDCVerifier(s.config.OIDC)
+		if err != nil {
+			return fmt.Errorf("configure oidc: %w", err)
+		}
+		s.auth = s.auth.WithOIDC(v)
+	}
+	if s.config.DynamicAPIKeys || s.auth != nil {
+		if s.db != nil {
+			_, _, kv, _ := s.db.Stores()
+			if kv != nil {
+				if s.config.DynamicAPIKeys || s.auth != nil {
+					s.auth = s.auth.WithAPIKeyStore(NewAPIKeyStore(kv))
+				}
+			}
 		}
 	}
 	useTLS := strings.TrimSpace(s.config.TLSCertFile) != "" || strings.TrimSpace(s.config.TLSKeyFile) != ""

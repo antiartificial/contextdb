@@ -16,6 +16,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/embedding"
 	"github.com/antiartificial/contextdb/internal/server"
+	"github.com/antiartificial/contextdb/internal/store"
 	"github.com/antiartificial/contextdb/internal/store/postgres"
 	"github.com/antiartificial/contextdb/pkg/client"
 )
@@ -104,6 +105,21 @@ func runServe(args []string) {
 	rateLimitBurst := fs.Int("rate-limit-burst", parseEnvInt("CONTEXTDB_RATE_LIMIT_BURST", 0), "per-tenant HTTP rate limit burst size (0 defaults to 2x RPS)")
 	otlpEndpoint := fs.String("otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "optional OpenTelemetry OTLP/HTTP trace endpoint")
 	authTokens := fs.String("auth-tokens", os.Getenv("CONTEXTDB_AUTH_TOKENS"), "JSON array of bearer tokens")
+	oidcIssuer := fs.String("oidc-issuer", os.Getenv("CONTEXTDB_OIDC_ISSUER"), "OIDC/JWT issuer URL")
+	oidcAudience := fs.String("oidc-audience", os.Getenv("CONTEXTDB_OIDC_AUDIENCE"), "expected OIDC/JWT audience claim")
+	oidcJWKSURL := fs.String("oidc-jwks-url", os.Getenv("CONTEXTDB_OIDC_JWKS_URL"), "OIDC JWKS endpoint URL (defaults to <issuer>/.well-known/jwks.json)")
+	oidcTenantClaim := fs.String("oidc-tenant-claim", getenv("CONTEXTDB_OIDC_TENANT_CLAIM", "tenant"), "JWT claim name carrying tenant ID")
+	oidcPermsClaim := fs.String("oidc-permissions-claim", getenv("CONTEXTDB_OIDC_PERMISSIONS_CLAIM", "permissions"), "JWT claim name carrying permissions")
+	dynamicKeysDefault, err := parseBoolEnv("CONTEXTDB_DYNAMIC_API_KEYS", false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
+		os.Exit(2)
+	}
+	dynamicAPIKeys := fs.Bool("dynamic-api-keys", dynamicKeysDefault, "enable KV-backed dynamic API key authentication and /v1/admin/keys lifecycle")
+	kmsMasterKey := fs.String("kms-master-key", os.Getenv("CONTEXTDB_KMS_MASTER_KEY"), "optional local master key for AES-256-GCM envelope encryption of node properties")
+	kmsVaultAddr := fs.String("kms-vault-addr", os.Getenv("CONTEXTDB_KMS_VAULT_ADDR"), "optional HashiCorp Vault Transit address for KMS envelope encryption")
+	kmsVaultToken := fs.String("kms-vault-token", os.Getenv("CONTEXTDB_KMS_VAULT_TOKEN"), "optional HashiCorp Vault token for KMS envelope encryption")
+	kmsVaultKey := fs.String("kms-vault-key", getenv("CONTEXTDB_KMS_VAULT_KEY", "contextdb"), "HashiCorp Vault Transit key name")
 	dedupDefault, err := parseBoolEnv("CONTEXTDB_DEDUP_WRITES", false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
@@ -160,18 +176,30 @@ func runServe(args []string) {
 		os.Exit(2)
 	}
 
+	var kmsProvider store.KMSProvider
+	if strings.TrimSpace(*kmsVaultAddr) != "" {
+		vp, err := store.NewVaultTransitKMSProvider(*kmsVaultAddr, *kmsVaultToken, *kmsVaultKey, nil)
+		if err != nil {
+			logger.Error("failed to configure vault kms", "error", err)
+			os.Exit(2)
+		}
+		kmsProvider = vp
+	}
+
 	opts := client.Options{
-		Mode:         client.Mode(*mode),
-		DataDir:      *dataDir,
-		DSN:          *dsn,
-		Addr:         *remoteAddr,
-		AuthToken:    *remoteToken,
+		Mode:             client.Mode(*mode),
+		DataDir:          *dataDir,
+		DSN:              *dsn,
+		Addr:             *remoteAddr,
+		AuthToken:        *remoteToken,
 		MaxOpenConns:     *maxOpenConns,
 		PostgresHNSWDims: *pgHNSWDims,
 		DedupWrites:      *dedupWrites,
-		Embedder:     embedder,
-		EmbedModel:   *embedModel,
-		Logger:       logger,
+		Embedder:         embedder,
+		EmbedModel:       *embedModel,
+		KMSProvider:      kmsProvider,
+		KMSMasterKey:     *kmsMasterKey,
+		Logger:           logger,
 	}
 
 	var workerCfg *compact.SupervisorConfig
@@ -191,10 +219,18 @@ func runServe(args []string) {
 	}
 
 	if err := runServerLifecycle(opts, server.Config{
-		GRPCAddr:       *grpcAddr,
-		RESTAddr:       *restAddr,
-		ObserveAddr:    *obsAddr,
-		AuthTokens:     *authTokens,
+		GRPCAddr:    *grpcAddr,
+		RESTAddr:    *restAddr,
+		ObserveAddr: *obsAddr,
+		AuthTokens:  *authTokens,
+		OIDC: server.OIDCConfig{
+			Issuer:           *oidcIssuer,
+			Audience:         *oidcAudience,
+			JWKSURL:          *oidcJWKSURL,
+			TenantClaim:      *oidcTenantClaim,
+			PermissionsClaim: *oidcPermsClaim,
+		},
+		DynamicAPIKeys: *dynamicAPIKeys,
 		TLSCertFile:    *tlsCert,
 		TLSKeyFile:     *tlsKey,
 		CORSOrigins:    splitComma(*corsOrigins),

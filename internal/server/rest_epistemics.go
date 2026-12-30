@@ -97,7 +97,36 @@ func (s *RESTServer) handleGDPRErase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, report)
+	signer, err := compact.NewEd25519ErasureSigner("contextdb-gdpr-ed25519", nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	cert, err := signer.Sign(report, req.Reason)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*compact.ErasureReport
+		Certificate *compact.ErasureCertificate `json:"certificate"`
+	}{
+		ErasureReport: report,
+		Certificate:   cert,
+	})
+}
+
+func (s *RESTServer) handleVerifyGDPRCertificate(w http.ResponseWriter, r *http.Request) {
+	var cert compact.ErasureCertificate
+	if err := json.NewDecoder(r.Body).Decode(&cert); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := compact.VerifyErasureCertificateEd25519(&cert, nil); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"valid": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"valid": true, "certificate_id": cert.CertificateID})
 }
 
 func (s *RESTServer) handleRetractNode(w http.ResponseWriter, r *http.Request) {

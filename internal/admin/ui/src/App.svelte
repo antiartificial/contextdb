@@ -2,6 +2,9 @@
   import { onMount, tick } from 'svelte'
   import { normalizeBeliefAudit } from './belief-audit.js'
   import { deleteRankingBaseline, isRankingEval, readRankingBaselines, saveRankingBaseline } from './ranking-baselines.js'
+  import { layoutBeliefGraph } from './graph-explorer.js'
+  import { buildDSLWorkbenchRequest, scoreBreakdownSegments } from './dsl-workbench.js'
+  import { buildReviewQueueQuery, summarizeQuarantinePlan } from './quarantine-triage.js'
 
   type Metrics = {
     mode: string
@@ -188,13 +191,30 @@
   let feedbackMessage = ''
   let opsNamespace = 'default'
   let opsMessage = ''
+  let reviewStatusFilter = ''
+  let reviewOwnerFilter = ''
+  let reviewSourceFilter = ''
   let reviewItems: Record<string, unknown>[] = []
   let acqCandidates: Record<string, unknown>[] = []
   let pendingWrites: Record<string, unknown>[] = []
+  let quarantineMinRefutations = '1'
+  let quarantineMaxCredibility = '0.5'
+  let quarantinePlan: Record<string, unknown> | null = null
+  let quarantineMessage = ''
+  let graphNamespace = 'default'
+  let graphData: ReturnType<typeof layoutBeliefGraph> | null = null
+  let graphSelectedNode: Record<string, unknown> | null = null
+  let graphMessage = ''
+  let dslNamespace = 'default'
+  let dslQuery = 'search "deployment" | top 10'
+  let dslMaxTokens = '800'
+  let dslExcludeSources = ''
+  let dslResponse: Record<string, unknown> | null = null
+  let dslMessage = ''
   let timeTravelAsOf = new Date().toISOString().slice(0, 19) + 'Z'
   let timeTravelOutput = ''
 
-  const tabs = ['metrics', 'operations', 'debugger', 'compare', 'ranking'] as const
+  const tabs = ['metrics', 'graph', 'dsl', 'operations', 'debugger', 'compare', 'ranking'] as const
 
   function adminFetch(input: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers)
@@ -446,8 +466,14 @@
     opsMessage = 'Loading operations...'
     try {
       const ns = encodeURIComponent(opsNamespace.trim() || 'default')
+      const queueURL = buildReviewQueueQuery({
+        namespace: opsNamespace,
+        status: reviewStatusFilter,
+        owner: reviewOwnerFilter,
+        sourceId: reviewSourceFilter,
+      })
       const [qResp, cResp, pResp] = await Promise.all([
-        adminFetch(`/admin/api/review/queue?ns=${ns}`),
+        adminFetch(queueURL),
         adminFetch(`/admin/api/acquisition/candidates?ns=${ns}`),
         adminFetch(`/admin/api/recovery/pending?ns=${ns}`),
       ])
@@ -460,6 +486,94 @@
       opsMessage = `Loaded ${reviewItems.length} review items, ${acqCandidates.length} candidates, ${pendingWrites.length} pending writes.`
     } catch (error) {
       opsMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function runQuarantine(execute: boolean) {
+    quarantineMessage = execute ? 'Applying source quarantine...' : 'Previewing quarantine plan...'
+    try {
+      const resp = await adminFetch('/admin/api/quarantine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          namespace: opsNamespace.trim() || 'default',
+          min_refutations: Number(quarantineMinRefutations) || 1,
+          max_credibility: Number(quarantineMaxCredibility) || 0.5,
+          execute,
+          reason: 'admin quarantine triage',
+        }),
+      })
+      if (!resp.ok) throw new Error(await resp.text())
+      quarantinePlan = await resp.json()
+      const sum = summarizeQuarantinePlan(quarantinePlan)
+      quarantineMessage = `${sum.dryRun ? 'Dry-run' : 'Executed'}: ${sum.totalCandidates} candidate(s), ${sum.quarantinedCount} quarantined.`
+    } catch (error) {
+      quarantineMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function rollbackQuarantine(sourceId: string) {
+    quarantineMessage = `Rolling back quarantine for ${sourceId}...`
+    try {
+      const resp = await adminFetch('/admin/api/quarantine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          namespace: opsNamespace.trim() || 'default',
+          source_id: sourceId,
+          rollback: true,
+        }),
+      })
+      if (!resp.ok) throw new Error(await resp.text())
+      quarantineMessage = `Rolled back quarantine label on ${sourceId}.`
+      await runQuarantine(false)
+    } catch (error) {
+      quarantineMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function loadGraphExplorer() {
+    graphMessage = 'Loading belief graph...'
+    try {
+      const ns = encodeURIComponent(graphNamespace.trim() || 'default')
+      const resp = await adminFetch(`/admin/api/graph?ns=${ns}&limit=60`)
+      if (!resp.ok) throw new Error(await resp.text())
+      const raw = await resp.json()
+      graphData = layoutBeliefGraph(raw)
+      graphSelectedNode = graphData.nodes[0] || null
+      graphMessage = `Loaded ${graphData.nodes.length} nodes, ${graphData.edges.length} edges, ${graphData.contradictionClusters.length} contradiction cluster(s).`
+    } catch (error) {
+      graphMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  function inspectFromGraph(nodeId: string) {
+    debugNamespace = graphNamespace.trim() || 'default'
+    debugID = nodeId
+    activeTab = 'debugger'
+    inspectNode()
+  }
+
+  async function runDSLWorkbench() {
+    dslMessage = 'Executing DSL query...'
+    try {
+      const payload = buildDSLWorkbenchRequest({
+        namespace: dslNamespace,
+        query: dslQuery,
+        maxTokens: dslMaxTokens,
+        excludeSources: dslExcludeSources,
+      })
+      const resp = await adminFetch('/admin/api/dsl', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      if (!resp.ok) throw new Error(await resp.text())
+      dslResponse = await resp.json()
+      const count = Number(dslResponse?.count || 0)
+      dslMessage = `Returned ${count} result(s)${dslResponse?.token_budget ? ` (${dslResponse.tokens_used}/${dslResponse.token_budget} tokens)` : ''}.`
+    } catch (error) {
+      dslMessage = String(error instanceof Error ? error.message : error)
     }
   }
 
@@ -561,8 +675,8 @@
 
   <nav class="tabs" aria-label="Admin workspace">
     {#each tabs as tab}
-      <button type="button" class:active={activeTab === tab} on:click={() => { activeTab = tab; if (tab === 'operations') refreshOperations(); }}>
-        {tab === 'ranking' ? 'Ranking Evaluation' : tab === 'metrics' ? 'Metrics' : tab === 'operations' ? 'Operations' : tab === 'debugger' ? 'Belief Debugger' : 'Explain Rank'}
+      <button type="button" class:active={activeTab === tab} on:click={() => { activeTab = tab; if (tab === 'operations') refreshOperations(); if (tab === 'graph') loadGraphExplorer(); }}>
+        {tab === 'ranking' ? 'Ranking Evaluation' : tab === 'metrics' ? 'Metrics' : tab === 'graph' ? 'Graph Explorer' : tab === 'dsl' ? 'DSL Workbench' : tab === 'operations' ? 'Operations' : tab === 'debugger' ? 'Belief Debugger' : 'Explain Rank'}
       </button>
     {/each}
   </nav>
@@ -744,19 +858,150 @@
     </section>
   {/if}
 
+  {#if activeTab === 'graph'}
+    <section class="graph-explorer" aria-labelledby="graph-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="graph-heading">Belief Graph & Contradiction Explorer</h2>
+          <p>Inspect claim neighborhoods, contradiction clusters, derived_from chains, and source credibility overlays.</p>
+        </div>
+        <div class="search-row">
+          <label>Namespace<input bind:value={graphNamespace} autocomplete="off" /></label>
+          <button type="button" on:click={loadGraphExplorer}>Load Graph</button>
+        </div>
+      </div>
+      {#if graphMessage}<p class="muted">{graphMessage}</p>{/if}
+
+      <div class="ranking-grid">
+        <section class="panel">
+          <div class="panel-title">
+            <h3>Neighborhood Canvas</h3>
+            <span class="graph-legend">Red dashed: contradicts · Amber: derived_from · Teal: supports</span>
+          </div>
+          {#if graphData && graphData.nodes.length > 0}
+            <svg class="belief-svg" viewBox={`0 0 ${graphData.width} ${graphData.height}`} role="img" aria-label="Belief graph explorer">
+              {#each graphData.edges as edge}
+                <line x1={edge.x1} y1={edge.y1} x2={edge.x2} y2={edge.y2} class={`graph-edge ${edge.kind}`} />
+              {/each}
+              {#each graphData.nodes as node}
+                <g class="graph-node" on:click={() => (graphSelectedNode = node)} role="button" tabindex="0">
+                  <circle cx={node.x} cy={node.y} r="18" class={`tier-${node.credibilityTier}`} />
+                  <text x={node.x} y={node.y + 4} text-anchor="middle" class="node-conf">{Math.round((node.confidence || 0) * 100)}</text>
+                  <text x={node.x} y={node.y + 32} text-anchor="middle" class="node-label">{String(node.source_id || node.id).slice(0, 14)}</text>
+                </g>
+              {/each}
+            </svg>
+          {:else}
+            <p class="muted">No active nodes in this namespace yet. Click Load Graph to fetch.</p>
+          {/if}
+        </section>
+
+        <section class="panel">
+          <h3>Selected Claim & Clusters</h3>
+          {#if graphSelectedNode}
+            <article class="result">
+              <div>
+                <strong>{graphSelectedNode.text || graphSelectedNode.id}</strong>
+                <span>source {graphSelectedNode.source_id || 'unknown'} · credibility {Number(graphSelectedNode.source_credibility || 0).toFixed(2)} · confidence {Number(graphSelectedNode.confidence || 0).toFixed(2)}</span>
+              </div>
+              <button type="button" class="ghost" on:click={() => inspectFromGraph(String(graphSelectedNode?.id || ''))}>Open in Debugger</button>
+            </article>
+          {/if}
+          <h4>Contradiction Clusters ({graphData?.contradictionClusters.length ?? 0})</h4>
+          {#each graphData?.contradictionClusters || [] as cluster}
+            <p class="muted">{cluster.id} · {cluster.node_ids.length} claims · {cluster.edges} edge(s)</p>
+          {/each}
+          <h4>Derived Chains ({graphData?.derivedChains.length ?? 0})</h4>
+          {#each graphData?.derivedChains || [] as chain}
+            <p class="muted">depth {chain.length}: {chain.node_ids.map((id) => id.slice(0, 8)).join(' -> ')}</p>
+          {/each}
+        </section>
+      </div>
+    </section>
+  {/if}
+
+  {#if activeTab === 'dsl'}
+    <section class="dsl-workbench" aria-labelledby="dsl-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="dsl-heading">Live Pipe / CQL DSL Workbench</h2>
+          <p>Run Pipe or CQL queries with token budgets, counterfactual source exclusions, and inline score breakdowns.</p>
+        </div>
+      </div>
+      <div class="tool">
+        <div class="search-row">
+          <label>Namespace<input bind:value={dslNamespace} autocomplete="off" /></label>
+          <label>Max Tokens<input bind:value={dslMaxTokens} inputmode="numeric" autocomplete="off" /></label>
+          <label>Counterfactual Exclude Sources (CSV)<input bind:value={dslExcludeSources} placeholder="untrusted-bot, scraper-2" autocomplete="off" /></label>
+        </div>
+        <div class="inspect-row">
+          <label style="flex:1">DSL Query<input bind:value={dslQuery} placeholder='search "TLS" | top 10' autocomplete="off" /></label>
+          <button type="button" on:click={runDSLWorkbench}>Execute DSL</button>
+        </div>
+        {#if dslMessage}<p class="muted">{dslMessage}</p>{/if}
+        {#if dslResponse && Array.isArray(dslResponse.results)}
+          <div class="results">
+            {#each dslResponse.results as item}
+              <article class="result dsl-result">
+                <div>
+                  <strong>{item.text || item.id}</strong>
+                  <span>{item.source_id || 'unknown'} · score {Number(item.score || 0).toFixed(3)} · {item.retrieval_source || 'hybrid'}</span>
+                  <div class="breakdown-bar" title="Score breakdown">
+                    {#each scoreBreakdownSegments(item.score_breakdown) as seg}
+                      {#if seg.pct > 0}
+                        <span class={`seg-${seg.key}`} style={`width:${seg.pct}%`}>{seg.key.slice(0, 3)} {seg.pct}%</span>
+                      {/if}
+                    {/each}
+                  </div>
+                </div>
+              </article>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
+
   {#if activeTab === 'operations'}
     <section class="operations" aria-labelledby="ops-heading">
       <div class="section-heading">
         <div>
           <h2 id="ops-heading">Operator Workflows</h2>
-          <p>Review queue decisions, acquisition candidate approvals, recovery reconciliation, and time travel.</p>
+          <p>Review queue decisions, source quarantine triage, acquisition approvals, recovery reconciliation, and time travel.</p>
         </div>
         <div class="search-row">
           <label>Namespace<input bind:value={opsNamespace} autocomplete="off" /></label>
+          <label>Status<input bind:value={reviewStatusFilter} placeholder="open / assigned" autocomplete="off" /></label>
+          <label>Owner<input bind:value={reviewOwnerFilter} placeholder="alice" autocomplete="off" /></label>
+          <label>Source<input bind:value={reviewSourceFilter} placeholder="source-id" autocomplete="off" /></label>
           <button type="button" on:click={refreshOperations}>Refresh</button>
         </div>
       </div>
       {#if opsMessage}<p class="muted">{opsMessage}</p>{/if}
+
+      <section class="panel" style="margin-bottom: 1rem;">
+        <div class="panel-title">
+          <h3>Source Quarantine Triage</h3>
+          <div class="result-actions">
+            <label>Min Refutations<input bind:value={quarantineMinRefutations} style="width:4rem" inputmode="numeric" /></label>
+            <label>Max Cred<input bind:value={quarantineMaxCredibility} style="width:4.5rem" /></label>
+            <button type="button" class="ghost" on:click={() => runQuarantine(false)}>Dry-Run Preview</button>
+            <button type="button" on:click={() => runQuarantine(true)}>Execute Quarantine</button>
+          </div>
+        </div>
+        {#if quarantineMessage}<p class="muted">{quarantineMessage}</p>{/if}
+        {#if quarantinePlan && Array.isArray(quarantinePlan.candidates) && quarantinePlan.candidates.length > 0}
+          {#each quarantinePlan.candidates as cand}
+            <article class="result">
+              <div>
+                <strong>{cand.source_id}</strong>
+                <span>credibility {Number(cand.effective_credibility || 0).toFixed(2)} · refuted {cand.refuted_count || 0} · {cand.applied || cand.already_quarantined ? 'quarantined' : 'candidate'}</span>
+              </div>
+              <button type="button" class="ghost" on:click={() => rollbackQuarantine(String(cand.source_id))}>Rollback</button>
+            </article>
+          {/each}
+        {/if}
+      </section>
 
       <div class="ranking-grid">
         <section class="panel">

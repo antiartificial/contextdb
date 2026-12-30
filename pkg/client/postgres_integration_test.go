@@ -630,3 +630,55 @@ func TestPostgresBranchOverlayAndAuditChain(t *testing.T) {
 		t.Fatalf("VerifyAuditChain failed on Postgres: err=%v rep=%+v", err, report)
 	}
 }
+
+func TestPostgresEnvelopeEncryptionHidesPlaintextInRawRows(t *testing.T) {
+	dsn := os.Getenv("CONTEXTDB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("CONTEXTDB_TEST_POSTGRES_DSN is required")
+	}
+	ctx := context.Background()
+	masterKey := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	db := client.MustOpen(client.Options{
+		Mode:         client.ModeStandard,
+		DSN:          dsn,
+		KMSMasterKey: masterKey,
+	})
+	defer db.Close()
+
+	nsName := "acme/pg-enc-" + uuid.NewString()[:8]
+	ns := db.Namespace(nsName, namespace.ModeGeneral)
+	secret := "SECRET-PG-SSN-555-0199"
+	res, err := ns.Write(ctx, client.WriteRequest{
+		Content:    "Confidential row " + secret,
+		SourceID:   "ehr-pg",
+		Properties: map[string]any{"patient_email": "pg-secret@example.test"},
+		Vector:     vec8(3),
+	})
+	if err != nil || !res.Admitted {
+		t.Fatalf("encrypted write failed: err=%v res=%+v", err, res)
+	}
+
+	// Query through encrypted DB returns decrypted content.
+	got, err := ns.Retrieve(ctx, client.RetrieveRequest{Vector: vec8(3), TopK: 1})
+	if err != nil || len(got) != 1 || got[0].Node.Properties["text"] != "Confidential row "+secret {
+		t.Fatalf("decrypted retrieve mismatch: err=%v got=%+v", err, got)
+	}
+
+	// Direct SQL inspection of raw Postgres nodes.properties must NOT expose plaintext.
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open raw pg pool: %v", err)
+	}
+	defer pool.Close()
+	var rawProps string
+	err = pool.QueryRow(ctx, `SELECT properties::text FROM nodes WHERE namespace = $1 AND id = $2 LIMIT 1`, nsName, res.NodeID).Scan(&rawProps)
+	if err != nil {
+		t.Fatalf("query raw properties: %v", err)
+	}
+	if strings.Contains(rawProps, secret) || strings.Contains(rawProps, "pg-secret@example.test") {
+		t.Fatalf("raw Postgres row leaked plaintext properties: %s", rawProps)
+	}
+	if !strings.Contains(rawProps, `"_enc"`) {
+		t.Fatalf("expected _enc envelope in raw Postgres row, got: %s", rawProps)
+	}
+}

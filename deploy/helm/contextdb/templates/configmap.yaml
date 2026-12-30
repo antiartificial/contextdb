@@ -24,6 +24,24 @@ data:
   {{- if .Values.config.otlpEndpoint }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otlpEndpoint | quote }}
   {{- end }}
+  {{- if .Values.auth.dynamicApiKeys }}
+  CONTEXTDB_DYNAMIC_API_KEYS: "true"
+  {{- end }}
+  {{- if .Values.auth.oidc.issuer }}
+  CONTEXTDB_OIDC_ISSUER: {{ .Values.auth.oidc.issuer | quote }}
+  {{- end }}
+  {{- if .Values.auth.oidc.audience }}
+  CONTEXTDB_OIDC_AUDIENCE: {{ .Values.auth.oidc.audience | quote }}
+  {{- end }}
+  {{- if .Values.auth.oidc.jwksUrl }}
+  CONTEXTDB_OIDC_JWKS_URL: {{ .Values.auth.oidc.jwksUrl | quote }}
+  {{- end }}
+  {{- if .Values.auth.oidc.tenantClaim }}
+  CONTEXTDB_OIDC_TENANT_CLAIM: {{ .Values.auth.oidc.tenantClaim | quote }}
+  {{- end }}
+  {{- if .Values.auth.oidc.permissionsClaim }}
+  CONTEXTDB_OIDC_PERMISSIONS_CLAIM: {{ .Values.auth.oidc.permissionsClaim | quote }}
+  {{- end }}
   {{- if .Values.config.workers.enabled }}
   CONTEXTDB_WORKERS_ENABLED: "true"
   CONTEXTDB_WORKER_NAMESPACES: {{ .Values.config.workers.namespaces | quote }}
