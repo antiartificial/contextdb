@@ -35,7 +35,7 @@ func computeEventHash(prevHash string, ev Event, canonicalBody []byte) string {
 		ev.ID.String(),
 		ev.Namespace,
 		string(ev.Type),
-		ev.TxTime.UTC().Format(time.RFC3339Nano),
+		ev.TxTime.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano),
 	)
 	_, _ = h.Write(canonicalBody)
 	return hex.EncodeToString(h.Sum(nil))
@@ -72,9 +72,9 @@ func AppendChainedEvent(ctx context.Context, evlog EventLog, ev Event) error {
 		ev.ID = uuid.New()
 	}
 	if ev.TxTime.IsZero() {
-		ev.TxTime = time.Now().UTC()
+		ev.TxTime = time.Now().UTC().Truncate(time.Microsecond)
 	} else {
-		ev.TxTime = ev.TxTime.UTC()
+		ev.TxTime = ev.TxTime.UTC().Truncate(time.Microsecond)
 	}
 
 	auditChainMu.Lock()

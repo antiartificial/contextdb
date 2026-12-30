@@ -81,3 +81,27 @@ func TestAuditChainDetectsMutationAndDeletion(t *testing.T) {
 		t.Fatalf("expected deletion detected at index 1, err=%v rep=%+v", err, repDel)
 	}
 }
+
+func TestAuditChainSurvivesPostgresMicrosecondTimestampTruncation(t *testing.T) {
+	ctx := context.Background()
+	log := &tamperableEventLog{}
+	nanoTime := time.Date(2026, 12, 30, 6, 0, 26, 123456789, time.UTC)
+
+	if err := store.AppendChainedEvent(ctx, log, store.Event{
+		ID:        uuid.New(),
+		Namespace: "pg-ts",
+		Type:      store.EventType("branch_promoted"),
+		Payload:   []byte(`{"branch_id":"agent-1"}`),
+		TxTime:    nanoTime,
+	}); err != nil {
+		t.Fatalf("AppendChainedEvent: %v", err)
+	}
+
+	// Simulate PostgreSQL TIMESTAMPTZ microsecond precision truncation on read-back.
+	log.events[0].TxTime = log.events[0].TxTime.Truncate(time.Microsecond)
+
+	rep, err := store.VerifyAuditChain(ctx, log, "pg-ts")
+	if err != nil || !rep.Valid || rep.ChainedEvents != 1 {
+		t.Fatalf("expected valid chain after microsecond truncation, err=%v rep=%+v", err, rep)
+	}
+}
