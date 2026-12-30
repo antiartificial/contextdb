@@ -52,6 +52,7 @@ type CitedClaim struct {
 	ValidUntil      *time.Time
 	ProvenanceDepth int
 	Relation        string // "supports", "contradicts", "derives_from", or "" for the target
+	Provenance      *core.Provenance
 }
 
 // narrativeAudit is a self-contained view of the belief graph for a single node,
@@ -218,6 +219,7 @@ func nodeToCitedClaim(n core.Node, relation string) CitedClaim {
 	if sid, ok := n.Properties["source_id"].(string); ok {
 		cc.SourceID = sid
 	}
+	cc.Provenance = core.ExtractProvenance(n.Properties)
 	return cc
 }
 

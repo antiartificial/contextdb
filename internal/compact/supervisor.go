@@ -20,6 +20,8 @@ type SupervisorConfig struct {
 	ConsolidationInterval time.Duration
 	RecallInterval        time.Duration
 	CompactionInterval    time.Duration
+	CalibrationInterval   time.Duration // 0 disables unless KV is provided with positive interval
+	KV                    store.KVStore
 	LLM                   extract.Provider
 	Registry              *observe.Registry
 }
@@ -50,6 +52,7 @@ type Supervisor struct {
 	consolidator *Consolidator
 	recall       *RecallWorker
 	compactor    *Worker
+	calibrator   *CalibrationWorker
 
 	cyclesTotal       *observe.Counter
 	errorsTotal       *observe.Counter
@@ -107,6 +110,9 @@ func NewSupervisor(
 			Namespaces: cleanNS,
 		}, logger)
 	}
+	if cfg.CalibrationInterval > 0 && cfg.KV != nil {
+		s.calibrator = NewCalibrationWorker(log, cfg.KV, 10, logger)
+	}
 	if cfg.Registry != nil {
 		s.cyclesTotal = cfg.Registry.GetOrNewCounter("contextdb_worker_cycles_total", "Total completed background worker namespace cycles")
 		s.errorsTotal = cfg.Registry.GetOrNewCounter("contextdb_worker_errors_total", "Total failed background worker namespace cycles")
@@ -140,6 +146,12 @@ func (s *Supervisor) Start(parent context.Context) {
 	if s.compactor != nil {
 		s.startLoop(ctx, "compaction", s.config.CompactionInterval, s.compactor.processNamespace)
 	}
+	if s.calibrator != nil {
+		s.startLoop(ctx, "calibration", s.config.CalibrationInterval, func(c context.Context, ns string) error {
+			_, err := s.calibrator.FitNamespace(c, ns)
+			return err
+		})
+	}
 }
 
 // Stop cancels all worker loops and waits for in-flight cycles to finish.
@@ -171,6 +183,12 @@ func (s *Supervisor) RunOnce(ctx context.Context) {
 		}
 		if s.compactor != nil {
 			s.runLeased(ctx, "compaction", ns, s.compactor.processNamespace)
+		}
+		if s.calibrator != nil {
+			s.runLeased(ctx, "calibration", ns, func(c context.Context, n string) error {
+				_, err := s.calibrator.FitNamespace(c, n)
+				return err
+			})
 		}
 	}
 }

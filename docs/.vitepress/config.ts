@@ -33,6 +33,7 @@ export default withMermaid(
               { text: 'Playground', link: '/playground' },
               { text: 'Examples', link: '/examples' },
               { text: 'Releases', link: '/releases/' },
+              { text: 'v1.3.0 Release Notes', link: '/releases/v1.3.0' },
               { text: 'v1.2.0 Release Notes', link: '/releases/v1.2.0' },
               { text: 'v1.1.0 Release Notes', link: '/releases/v1.1.0' },
               { text: 'v1.0.0 Release Notes', link: '/releases/v1.0.0' },

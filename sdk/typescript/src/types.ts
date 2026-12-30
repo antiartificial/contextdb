@@ -1,3 +1,21 @@
+/** Structured provenance chain binding a claim to its agent, tool call, and source. */
+export interface Provenance {
+  agent_id?: string;
+  session_id?: string;
+  tool_call_id?: string;
+  prompt_sha256?: string;
+  source_url?: string;
+  captured_at?: string;
+}
+
+/** Options controlling conflict and interference gates during branch promotion. */
+export interface BranchPromoteOptions {
+  allowConflicts?: boolean;
+  allowInterference?: boolean;
+  actor?: string;
+  reason?: string;
+}
+
 /** Request to write a node. */
 export interface WriteRequest {
   content?: string;
@@ -11,6 +29,7 @@ export interface WriteRequest {
   memType?: string;
   dedup?: boolean;
   skipDedup?: boolean;
+  provenance?: Provenance;
 }
 
 /** Result of a write operation. */

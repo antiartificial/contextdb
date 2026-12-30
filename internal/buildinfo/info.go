@@ -2,7 +2,7 @@ package buildinfo
 
 const (
 	// Version is the current contextdb release version.
-	Version = "1.2.0"
+	Version = "1.3.0"
 )
 
 type Feature struct {

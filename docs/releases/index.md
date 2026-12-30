@@ -4,12 +4,13 @@ title: Releases
 
 # Releases
 
-[v1.2.0 release](v1.2.0)
+[v1.3.0 release](v1.3.0)
 
 Release notes are the high-level map of what changed, why it matters, and which docs to read next. The main docs track the latest stable release; feature tables include the version where major capabilities were introduced.
 
 | Release | Date | Theme |
 |:--------|:-----|:------|
+| [v1.3.0](v1.3.0) | 2026-12-29 | Multi-agent epistemics: staged memory branches, tamper-evident provenance chains, calibration worker, RAG scoreboard |
 | [v1.2.0](v1.2.0) | 2026-12-29 | Agent ecosystem: native MCP server, LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, SSE + gRPC belief streams |
 | [v1.1.0](v1.1.0) | 2026-12-29 | Operational maturity and retrieval scale: server workers, Badger lexical index, Postgres HNSW, OTel tracing, rate limits, Homebrew |
 | [v1.0.0](v1.0.0) | 2026-12-28 | Stable release: security, storage integrity, epistemics, pgvector, SDK parity, and hardened packaging |

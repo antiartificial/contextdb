@@ -589,3 +589,44 @@ func TestPostgresFaultInjectionRecovery(t *testing.T) {
 		t.Fatalf("retrieve after faults failed: err=%v got=%+v", err, got)
 	}
 }
+
+func TestPostgresBranchOverlayAndAuditChain(t *testing.T) {
+	dsn := os.Getenv("CONTEXTDB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("CONTEXTDB_TEST_POSTGRES_DSN is required")
+	}
+	ctx := context.Background()
+	db := client.MustOpen(client.Options{Mode: client.ModeStandard, DSN: dsn})
+	defer db.Close()
+
+	nsName := "pg-branch-" + uuid.NewString()[:8]
+	base := db.Namespace(nsName, namespace.ModeBeliefSystem)
+	branch := base.Branch("agent-1")
+
+	if _, err := branch.Write(ctx, client.WriteRequest{
+		Content:    "Postgres branch staged claim with provenance",
+		SourceID:   "agent-1",
+		Confidence: 0.9,
+		Vector:     vec8(6),
+		Provenance: &core.Provenance{
+			AgentID:      "agent-1",
+			SessionID:    "sess-pg",
+			ToolCallID:   "call-42",
+			PromptSHA256: "deadbeef",
+			SourceURL:    "https://docs.example.com/pg",
+		},
+	}); err != nil {
+		t.Fatalf("branch write: %v", err)
+	}
+
+	prom, err := branch.Promote(ctx, client.BranchPromoteOptions{Actor: "ci", Reason: "verified"})
+	if err != nil || !prom.Promoted || prom.PromotedCount != 1 {
+		t.Fatalf("branch promote failed: err=%v res=%+v", err, prom)
+	}
+
+	_, _, _, evlog := db.Stores()
+	report, err := store.VerifyAuditChain(ctx, evlog, nsName)
+	if err != nil || !report.Valid || report.ChainedEvents < 1 {
+		t.Fatalf("VerifyAuditChain failed on Postgres: err=%v rep=%+v", err, report)
+	}
+}

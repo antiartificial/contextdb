@@ -97,6 +97,7 @@ class AsyncNamespace:
         mem_type: str = "",
         dedup: bool = False,
         skip_dedup: bool = False,
+        provenance: dict[str, Any] | None = None,
     ) -> WriteResult:
         body: dict[str, Any] = {
             "mode": self._mode,
@@ -121,6 +122,8 @@ class AsyncNamespace:
             body["dedup"] = True
         if skip_dedup:
             body["skip_dedup"] = True
+        if provenance:
+            body["provenance"] = provenance
 
         resp = await self._client.post(self._ns_url("/write"), json=body)
         resp.raise_for_status()
@@ -601,6 +604,141 @@ class AsyncNamespace:
         resp = await self._client.get(self._ns_url("/acquisition/retry-recommendations"), params=params)
         resp.raise_for_status()
         return resp.json().get("recommendations", [])
+
+    async def branch_write(
+        self,
+        branch_id: str,
+        content: str = "",
+        source_id: str = "",
+        labels: list[str] | None = None,
+        properties: dict[str, str] | None = None,
+        vector: list[float] | None = None,
+        model_id: str = "",
+        confidence: float = 0.0,
+        valid_from: str | None = None,
+        dedup: bool = False,
+        skip_dedup: bool = False,
+        provenance: dict[str, Any] | None = None,
+    ) -> WriteResult:
+        body: dict[str, Any] = {
+            "mode": self._mode,
+            "content": content,
+            "source_id": source_id,
+        }
+        if labels:
+            body["labels"] = labels
+        if properties:
+            body["properties"] = properties
+        if vector is not None:
+            body["vector"] = vector
+        if model_id:
+            body["model_id"] = model_id
+        if confidence > 0:
+            body["confidence"] = confidence
+        if valid_from:
+            body["valid_from"] = valid_from
+        if dedup:
+            body["dedup"] = True
+        if skip_dedup:
+            body["skip_dedup"] = True
+        if provenance:
+            body["provenance"] = provenance
+        resp = await self._client.post(self._ns_url(f"/branches/{quote(branch_id, safe='')}/write"), json=body)
+        resp.raise_for_status()
+        data = resp.json()
+        return WriteResult(
+            node_id=data.get("node_id", ""),
+            admitted=data.get("admitted", False),
+            reason=data.get("reason", ""),
+            conflict_ids=data.get("conflict_ids") or [],
+        )
+
+    async def branch_retrieve(
+        self,
+        branch_id: str,
+        *,
+        vector: list[float] | None = None,
+        text: str = "",
+        top_k: int = 10,
+        labels: list[str] | None = None,
+        as_of: str | None = None,
+        include_source_ids: list[str] | None = None,
+        exclude_source_ids: list[str] | None = None,
+        max_tokens: int | None = None,
+    ) -> list[Result]:
+        body = self._build_retrieve_body(
+            vector=vector,
+            text=text,
+            top_k=top_k,
+            labels=labels,
+            as_of=as_of,
+            include_source_ids=include_source_ids,
+            exclude_source_ids=exclude_source_ids,
+            max_tokens=max_tokens,
+        )
+        body["mode"] = self._mode
+        resp = await self._client.post(self._ns_url(f"/branches/{quote(branch_id, safe='')}/retrieve"), json=body)
+        resp.raise_for_status()
+        return [_parse_result(r) for r in resp.json().get("results", [])]
+
+    async def branch_diff(self, branch_id: str) -> dict[str, Any]:
+        resp = await self._client.get(
+            self._ns_url(f"/branches/{quote(branch_id, safe='')}/diff"),
+            params={"mode": self._mode},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    async def branch_promote(
+        self,
+        branch_id: str,
+        *,
+        allow_conflicts: bool = False,
+        allow_interference: bool = False,
+        actor: str = "",
+        reason: str = "",
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if allow_conflicts:
+            body["allow_conflicts"] = True
+        if allow_interference:
+            body["allow_interference"] = True
+        if actor:
+            body["actor"] = actor
+        if reason:
+            body["reason"] = reason
+        resp = await self._client.post(
+            self._ns_url(f"/branches/{quote(branch_id, safe='')}/promote"),
+            params={"mode": self._mode},
+            json=body,
+        )
+        if resp.status_code not in (200, 409):
+            resp.raise_for_status()
+        return resp.json()
+
+    async def branch_discard(self, branch_id: str, reason: str = "") -> dict[str, Any]:
+        params = {"mode": self._mode}
+        if reason:
+            params["reason"] = reason
+        resp = await self._client.delete(self._ns_url(f"/branches/{quote(branch_id, safe='')}"), params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def verify_audit_chain(self) -> dict[str, Any]:
+        resp = await self._client.get(self._ns_url("/audit/verify"))
+        if resp.status_code not in (200, 409):
+            resp.raise_for_status()
+        return resp.json()
+
+    async def calibration(self) -> dict[str, Any]:
+        resp = await self._client.get(self._ns_url("/calibration"))
+        resp.raise_for_status()
+        return resp.json()
+
+    async def fit_calibration(self) -> dict[str, Any]:
+        resp = await self._client.post(self._ns_url("/calibration/fit"), json={})
+        resp.raise_for_status()
+        return resp.json()
 
     async def stream_events(
         self,

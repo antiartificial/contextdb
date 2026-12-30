@@ -21,6 +21,7 @@ class WriteRequest:
     mem_type: str = ""
     dedup: bool = False
     skip_dedup: bool = False
+    provenance: dict[str, Any] | None = None
 
 
 @dataclass

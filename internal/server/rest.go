@@ -94,6 +94,10 @@ func (s *RESTServer) Handler() http.Handler {
 
 	s.registerAcquisitionReviewRoutes(mux)
 	s.registerRecoveryRoutes(mux)
+	s.registerBranchRoutes(mux)
+	mux.HandleFunc("GET /v1/namespaces/{ns}/audit/verify", s.handleAuditVerify)
+	mux.HandleFunc("GET /v1/namespaces/{ns}/calibration", s.handleGetCalibration)
+	mux.HandleFunc("POST /v1/namespaces/{ns}/calibration/fit", s.handleFitCalibration)
 
 	// GET /v1/stats
 	mux.HandleFunc("GET /v1/stats", s.handleStats)
@@ -131,6 +135,7 @@ type writeRequest struct {
 	MemType    string            `json:"mem_type,omitempty"`
 	Dedup      bool              `json:"dedup,omitempty"`
 	SkipDedup  bool              `json:"skip_dedup,omitempty"`
+	Provenance *core.Provenance  `json:"provenance,omitempty"`
 }
 
 type writeResponse struct {
@@ -410,8 +415,9 @@ type citedClaimResponse struct {
 	EpistemicType   string     `json:"epistemic_type,omitempty"`
 	ValidFrom       time.Time  `json:"valid_from"`
 	ValidUntil      *time.Time `json:"valid_until,omitempty"`
-	ProvenanceDepth int        `json:"provenance_depth,omitempty"`
-	Relation        string     `json:"relation,omitempty"`
+	ProvenanceDepth int              `json:"provenance_depth,omitempty"`
+	Relation        string           `json:"relation,omitempty"`
+	Provenance      *core.Provenance `json:"provenance,omitempty"`
 }
 
 type gapReportResponse struct {
@@ -471,6 +477,7 @@ func (s *RESTServer) handleWrite(w http.ResponseWriter, r *http.Request) {
 		MemType:    core.MemoryType(req.MemType),
 		Dedup:      req.Dedup,
 		SkipDedup:  req.SkipDedup,
+		Provenance: req.Provenance,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -1770,6 +1777,7 @@ func newCitedClaimResponse(c retrieval.CitedClaim) citedClaimResponse {
 		ValidUntil:      c.ValidUntil,
 		ProvenanceDepth: c.ProvenanceDepth,
 		Relation:        c.Relation,
+		Provenance:      c.Provenance,
 	}
 }
 

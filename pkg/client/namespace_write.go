@@ -74,6 +74,10 @@ type WriteRequest struct {
 	// Dedup opts this write into content fingerprint deduplication even when
 	// Options.DedupWrites is false.
 	Dedup bool
+
+	// Provenance binds this claim to the originating agent, session, tool call,
+	// prompt digest, and source URL for end-to-end auditability.
+	Provenance *core.Provenance
 }
 
 // WriteResult describes the outcome of a write operation.
@@ -210,6 +214,7 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 	if req.EpistemicType != "" {
 		props["epistemic_type"] = req.EpistemicType
 	}
+	props = core.ApplyProvenance(props, req.Provenance)
 
 	nodeID := req.NodeID
 	if nodeID == uuid.Nil {

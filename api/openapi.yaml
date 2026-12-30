@@ -312,6 +312,48 @@ paths:
           schema: { type: string, format: date-time }
       responses:
         "200": { description: text/event-stream of namespace events }
+  /v1/namespaces/{ns}/branches/{branchID}/write:
+    post:
+      summary: Stage a claim in an isolated agent memory branch
+      responses:
+        "200": { description: Staged write result }
+  /v1/namespaces/{ns}/branches/{branchID}/retrieve:
+    post:
+      summary: Retrieve merged base + staged branch results (supports max_tokens)
+      responses:
+        "200": { description: Merged retrieval results }
+  /v1/namespaces/{ns}/branches/{branchID}/diff:
+    get:
+      summary: Diff staged branch claims against base namespace for conflicts and interference
+      responses:
+        "200": { description: Branch diff report }
+  /v1/namespaces/{ns}/branches/{branchID}/promote:
+    post:
+      summary: Conflict-checked atomic promotion of branch claims into base namespace
+      responses:
+        "200": { description: Promoted }
+        "409": { description: Blocked by unresolved conflicts or interference guard }
+  /v1/namespaces/{ns}/branches/{branchID}:
+    delete:
+      summary: Discard all staged claims in a branch
+      responses:
+        "200": { description: Discarded count }
+  /v1/namespaces/{ns}/audit/verify:
+    get:
+      summary: Verify tamper-evident SHA-256 hash chain over namespace audit events
+      responses:
+        "200": { description: Valid audit chain report }
+        "409": { description: Tampered or missing audit event detected }
+  /v1/namespaces/{ns}/calibration:
+    get:
+      summary: Retrieve latest fitted Platt calibration model and Brier/ECE metrics
+      responses:
+        "200": { description: Calibration snapshot }
+  /v1/namespaces/{ns}/calibration/fit:
+    post:
+      summary: Fit Platt calibration curve from validate/refute feedback events
+      responses:
+        "200": { description: Newly fitted calibration snapshot }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation
