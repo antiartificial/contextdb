@@ -5,6 +5,7 @@
   import { layoutBeliefGraph } from './graph-explorer.js'
   import { buildDSLWorkbenchRequest, scoreBreakdownSegments } from './dsl-workbench.js'
   import { buildReviewQueueQuery, summarizeQuarantinePlan } from './quarantine-triage.js'
+  import { appendLiveEvent, buildAPIKeyCreatePayload } from './live-events.js'
 
   type Metrics = {
     mode: string
@@ -158,63 +159,77 @@
     factors: { factor: string; node_contribution: number; other_contribution: number; delta: number }[]
   }
 
-  let activeTab = 'metrics'
-  let authToken = ''
-  let authStatus = ''
-  let metrics: Metrics | null = null
-  let metricsError = ''
-  let ranking: RankingEval | null = null
-  let rankingError = ''
-  let rankingTopK = '5'
-  let selectedQueryID = ''
-  let baselineName = ''
-  let baseline: RankingEval | null = null
-  let baselines: { id: string; name: string; saved_at: string; report: RankingEval }[] = []
-  let selectedBaselineID = ''
-  let baselineMessage = ''
-  let searchNamespace = 'default'
-  let searchQuery = ''
-  let searchLimit = '10'
-  let searchResults: SearchResult[] = []
-  let searchMessage = ''
-  let debugNamespace = 'default'
-  let debugID = ''
-  let debugEvaluationID = ''
-  let debugAudit: BeliefAudit | null = null
-  let debugOutput =
+  let activeTab = $state('metrics')
+  let authToken = $state('')
+  let authStatus = $state('')
+  let metrics = $state<Metrics | null>(null)
+  let metricsError = $state('')
+  let ranking = $state<RankingEval | null>(null)
+  let rankingError = $state('')
+  let rankingTopK = $state('5')
+  let selectedQueryID = $state('')
+  let baselineName = $state('')
+  let baseline = $state<RankingEval | null>(null)
+  let baselines = $state<{ id: string; name: string; saved_at: string; report: RankingEval }[]>([])
+  let selectedBaselineID = $state('')
+  let baselineMessage = $state('')
+  let searchNamespace = $state('default')
+  let searchQuery = $state('')
+  let searchLimit = $state('10')
+  let searchResults = $state<SearchResult[]>([])
+  let searchMessage = $state('')
+  let debugNamespace = $state('default')
+  let debugID = $state('')
+  let debugEvaluationID = $state('')
+  let debugAudit = $state<BeliefAudit | null>(null)
+  let debugOutput = $state(
     'Enter a namespace and node ID to inspect source, support, contradictions, provenance, and confidence history.'
-  let compareLeft = ''
-  let compareRight = ''
-  let compareQuery = ''
-  let compareOutput = 'Select two search results or paste node IDs to compare ranking factors.'
-  let compareSummary = ''
-  let feedbackMessage = ''
-  let opsNamespace = 'default'
-  let opsMessage = ''
-  let reviewStatusFilter = ''
-  let reviewOwnerFilter = ''
-  let reviewSourceFilter = ''
-  let reviewItems: Record<string, unknown>[] = []
-  let acqCandidates: Record<string, unknown>[] = []
-  let pendingWrites: Record<string, unknown>[] = []
-  let quarantineMinRefutations = '1'
-  let quarantineMaxCredibility = '0.5'
-  let quarantinePlan: Record<string, unknown> | null = null
-  let quarantineMessage = ''
-  let graphNamespace = 'default'
-  let graphData: ReturnType<typeof layoutBeliefGraph> | null = null
-  let graphSelectedNode: Record<string, unknown> | null = null
-  let graphMessage = ''
-  let dslNamespace = 'default'
-  let dslQuery = 'search "deployment" | top 10'
-  let dslMaxTokens = '800'
-  let dslExcludeSources = ''
-  let dslResponse: Record<string, unknown> | null = null
-  let dslMessage = ''
-  let timeTravelAsOf = new Date().toISOString().slice(0, 19) + 'Z'
-  let timeTravelOutput = ''
+  )
+  let compareLeft = $state('')
+  let compareRight = $state('')
+  let compareQuery = $state('')
+  let compareOutput = $state('Select two search results or paste node IDs to compare ranking factors.')
+  let compareSummary = $state('')
+  let feedbackMessage = $state('')
+  let opsNamespace = $state('default')
+  let opsMessage = $state('')
+  let reviewStatusFilter = $state('')
+  let reviewOwnerFilter = $state('')
+  let reviewSourceFilter = $state('')
+  let reviewItems = $state<Record<string, unknown>[]>([])
+  let acqCandidates = $state<Record<string, unknown>[]>([])
+  let pendingWrites = $state<Record<string, unknown>[]>([])
+  let quarantineMinRefutations = $state('1')
+  let quarantineMaxCredibility = $state('0.5')
+  let quarantinePlan = $state<Record<string, unknown> | null>(null)
+  let quarantineMessage = $state('')
+  let graphNamespace = $state('default')
+  let graphData = $state<ReturnType<typeof layoutBeliefGraph> | null>(null)
+  let graphSelectedNode = $state<Record<string, unknown> | null>(null)
+  let graphMessage = $state('')
+  let dslNamespace = $state('default')
+  let dslQuery = $state('search "deployment" | top 10')
+  let dslMaxTokens = $state('800')
+  let dslExcludeSources = $state('')
+  let dslResponse = $state<Record<string, unknown> | null>(null)
+  let dslMessage = $state('')
+  let timeTravelAsOf = $state(new Date().toISOString().slice(0, 19) + 'Z')
+  let timeTravelOutput = $state('')
+  let liveStreamConnected = $state(false)
+  let liveStreamStatus = $state('Disconnected')
+  let liveEvents = $state<Record<string, unknown>[]>([])
+  let liveStreamAbort: AbortController | null = null
+  let apiKeys = $state<Record<string, unknown>[]>([])
+  let apiKeyMessage = $state('')
+  let newKeyTenant = $state('default')
+  let newKeyName = $state('')
+  let newKeyTTL = $state('86400')
+  let newKeyPermRead = $state(true)
+  let newKeyPermWrite = $state(false)
+  let newKeyPermAdmin = $state(false)
+  let createdRawKey = $state('')
 
-  const tabs = ['metrics', 'graph', 'dsl', 'operations', 'debugger', 'compare', 'ranking'] as const
+  const tabs = ['metrics', 'graph', 'dsl', 'operations', 'keys', 'debugger', 'compare', 'ranking'] as const
 
   function adminFetch(input: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers)
@@ -252,16 +267,21 @@
   const timelineValue = (point: TimelinePoint) => point.source_credibility ?? point.confidence ?? 0
   const timelineTitle = (point: TimelinePoint) => `${formatDate(point.time)} · ${score(timelineValue(point))}${point.action ? ` · ${point.action}` : ''}`
 
-  $: selectedQuery =
+  const selectedQuery = $derived(
     ranking?.queries.find((query) => query.id === selectedQueryID) || ranking?.queries[0] || null
-  $: if (ranking && !selectedQueryID && ranking.queries.length > 0) {
-    selectedQueryID = ranking.queries[0].id
-  }
-  $: baselineDelta = baseline && ranking ? {
-    mrr: ranking.mean_reciprocal_rank - baseline.mean_reciprocal_rank,
-    passed: ranking.passed_queries - baseline.passed_queries,
-    failed: ranking.failed_queries - baseline.failed_queries
-  } : null
+  )
+  $effect(() => {
+    if (ranking && !selectedQueryID && ranking.queries.length > 0) {
+      selectedQueryID = ranking.queries[0].id
+    }
+  })
+  const baselineDelta = $derived(
+    baseline && ranking ? {
+      mrr: ranking.mean_reciprocal_rank - baseline.mean_reciprocal_rank,
+      passed: ranking.passed_queries - baseline.passed_queries,
+      failed: ranking.failed_queries - baseline.failed_queries
+    } : null
+  )
 
   async function refreshMetrics() {
     try {
@@ -632,6 +652,121 @@
     }
   }
 
+  function disconnectLiveEvents() {
+    if (liveStreamAbort) {
+      liveStreamAbort.abort()
+      liveStreamAbort = null
+    }
+    liveStreamConnected = false
+    liveStreamStatus = 'Disconnected'
+  }
+
+  async function toggleLiveEvents(ns: string) {
+    if (liveStreamConnected) {
+      disconnectLiveEvents()
+      return
+    }
+    const targetNS = ns.trim() || 'default'
+    liveStreamAbort = new AbortController()
+    liveStreamConnected = true
+    liveStreamStatus = `Streaming ${targetNS}...`
+    try {
+      const params = new URLSearchParams({ ns: targetNS, limit: '25' })
+      const resp = await adminFetch(`/admin/api/events/stream?${params}`, {
+        headers: { Accept: 'text/event-stream' },
+        signal: liveStreamAbort.signal,
+      })
+      if (!resp.ok || !resp.body) {
+        throw new Error(await resp.text() || resp.statusText)
+      }
+      const reader = resp.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let idx = buf.indexOf('\n')
+        while (idx !== -1) {
+          const line = buf.slice(0, idx).trim()
+          buf = buf.slice(idx + 1)
+          if (line.startsWith('data: ')) {
+            try {
+              const ev = JSON.parse(line.slice(6)) as Record<string, unknown>
+              liveEvents = appendLiveEvent(liveEvents, ev, 40)
+            } catch {
+              // ignore non-JSON keepalive payloads
+            }
+          }
+          idx = buf.indexOf('\n')
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        liveStreamStatus = String(error instanceof Error ? error.message : error)
+      }
+    } finally {
+      liveStreamConnected = false
+      liveStreamAbort = null
+    }
+  }
+
+  async function refreshAPIKeys() {
+    apiKeyMessage = 'Loading API keys...'
+    try {
+      const resp = await adminFetch('/admin/api/keys')
+      const text = await resp.text()
+      if (!resp.ok) throw new Error(text || resp.statusText)
+      const data = JSON.parse(text)
+      apiKeys = data.keys || []
+      apiKeyMessage = `${apiKeys.length} key(s) found.`
+    } catch (error) {
+      apiKeyMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function createAPIKey() {
+    createdRawKey = ''
+    apiKeyMessage = 'Issuing key...'
+    try {
+      const payload = buildAPIKeyCreatePayload({
+        tenant: newKeyTenant,
+        name: newKeyName,
+        read: newKeyPermRead,
+        write: newKeyPermWrite,
+        admin: newKeyPermAdmin,
+        ttlSeconds: newKeyTTL,
+      })
+      const resp = await adminFetch('/admin/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const text = await resp.text()
+      if (!resp.ok) throw new Error(text || resp.statusText)
+      const data = JSON.parse(text)
+      createdRawKey = String(data.key || '')
+      newKeyName = ''
+      apiKeyMessage = `Issued key ${data.record?.prefix || ''}. Copy the secret now; it will not be shown again.`
+      await refreshAPIKeys()
+    } catch (error) {
+      apiKeyMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
+  async function revokeAPIKey(keyID: string) {
+    apiKeyMessage = `Revoking ${keyID}...`
+    try {
+      const resp = await adminFetch(`/admin/api/keys/${encodeURIComponent(keyID)}/revoke`, { method: 'POST' })
+      const text = await resp.text()
+      if (!resp.ok) throw new Error(text || resp.statusText)
+      apiKeyMessage = `Revoked key ${keyID}.`
+      await refreshAPIKeys()
+    } catch (error) {
+      apiKeyMessage = String(error instanceof Error ? error.message : error)
+    }
+  }
+
   onMount(() => {
     try {
       authToken = window.sessionStorage.getItem('contextdb_admin_token') || ''
@@ -645,12 +780,16 @@
       selectedBaselineID = baselines[0].id
     }
     refreshMetrics()
+    return () => {
+      window.clearInterval(interval)
+      disconnectLiveEvents()
+    }
   })
 
   const interval = window.setInterval(refreshMetrics, 5000)
 </script>
 
-<svelte:window on:beforeunload={() => window.clearInterval(interval)} />
+<svelte:window onbeforeunload={() => { window.clearInterval(interval); disconnectLiveEvents() }} />
 
 <main class="shell">
   <header class="topbar">
@@ -663,7 +802,7 @@
         Bearer Token
         <input type="password" bind:value={authToken} placeholder="tenant:admin:secret" autocomplete="off" />
       </label>
-      <button type="button" class="ghost" on:click={saveAuthToken}>Apply</button>
+      <button type="button" class="ghost" onclick={saveAuthToken}>Apply</button>
       {#if authStatus}<small>{authStatus}</small>{/if}
     </div>
     <div class="health">
@@ -675,8 +814,8 @@
 
   <nav class="tabs" aria-label="Admin workspace">
     {#each tabs as tab}
-      <button type="button" class:active={activeTab === tab} on:click={() => { activeTab = tab; if (tab === 'operations') refreshOperations(); if (tab === 'graph') loadGraphExplorer(); }}>
-        {tab === 'ranking' ? 'Ranking Evaluation' : tab === 'metrics' ? 'Metrics' : tab === 'graph' ? 'Graph Explorer' : tab === 'dsl' ? 'DSL Workbench' : tab === 'operations' ? 'Operations' : tab === 'debugger' ? 'Belief Debugger' : 'Explain Rank'}
+      <button type="button" class={{ active: activeTab === tab }} onclick={() => { activeTab = tab; if (tab === 'operations') refreshOperations(); if (tab === 'graph') loadGraphExplorer(); if (tab === 'keys') refreshAPIKeys(); }}>
+        {tab === 'ranking' ? 'Ranking Evaluation' : tab === 'metrics' ? 'Metrics' : tab === 'graph' ? 'Graph Explorer' : tab === 'dsl' ? 'DSL Workbench' : tab === 'operations' ? 'Operations' : tab === 'keys' ? 'API Keys' : tab === 'debugger' ? 'Belief Debugger' : 'Explain Rank'}
       </button>
     {/each}
   </nav>
@@ -700,26 +839,26 @@
           </label>
           <label class="file-control">
             Baseline JSON
-            <input type="file" accept="application/json,.json" on:change={loadBaseline} />
+            <input type="file" accept="application/json,.json" onchange={loadBaseline} />
           </label>
-          <button type="button" on:click={runRankingEval}>Run Eval</button>
+          <button type="button" onclick={runRankingEval}>Run Eval</button>
         </div>
       </div>
 
       {#if rankingError}
-        <p class:muted={rankingError.includes('Running')} class:error={!rankingError.includes('Running')}>{rankingError}</p>
+        <p class={{ muted: rankingError.includes('Running'), error: !rankingError.includes('Running') }}>{rankingError}</p>
       {/if}
       <div class="baseline-history" aria-live="polite">
         <label>
           Saved browser baseline
-          <select value={selectedBaselineID} on:change={selectBaseline}>
+          <select value={selectedBaselineID} onchange={selectBaseline}>
             <option value="">Choose a saved run</option>
             {#each baselines as entry}
               <option value={entry.id}>{entry.name}</option>
             {/each}
           </select>
         </label>
-        <button type="button" class="ghost" disabled={!selectedBaselineID} on:click={removeSelectedBaseline}>Delete saved baseline</button>
+        <button type="button" class="ghost" disabled={!selectedBaselineID} onclick={removeSelectedBaseline}>Delete saved baseline</button>
         <p class="muted">{baselineMessage || `${baselines.length} saved runs on this browser (up to 12).`}</p>
       </div>
 
@@ -786,13 +925,13 @@
             <span>Score</span>
           </div>
           {#each ranking?.queries || [] as query}
-            <button type="button" class="query-row" class:selected={selectedQuery?.id === query.id} on:click={() => (selectedQueryID = query.id)}>
+            <button type="button" class={['query-row', selectedQuery?.id === query.id && 'selected']} onclick={() => (selectedQueryID = query.id)}>
               <span>
                 <strong>{query.id}</strong>
                 <small>{query.description}</small>
               </span>
               <span>{query.category}</span>
-              <span class:pass={query.passed} class:fail={!query.passed}>{query.passed ? 'pass' : 'fail'}</span>
+              <span class={{ pass: query.passed, fail: !query.passed }}>{query.passed ? 'pass' : 'fail'}</span>
               <span>{rankText(query)} / {query.expected_rank_cutoff}</span>
               <span>{score(query.reciprocal_rank)}</span>
               <span>{resultLabel(topResult(query))}</span>
@@ -813,7 +952,7 @@
             {#if topResult(selectedQuery)}
               <h4>Top Result</h4>
               <strong class="result-title">{resultLabel(topResult(selectedQuery))}</strong>
-              <button type="button" class="ghost inspect-top-result" on:click={() => inspectRankingResult(topResult(selectedQuery), selectedQuery)}>Inspect top result</button>
+              <button type="button" class="ghost inspect-top-result" onclick={() => inspectRankingResult(topResult(selectedQuery), selectedQuery)}>Inspect top result</button>
               <div class="score-bars">
                 <div><span>Similarity</span><div class="bar-track"><span style={`width:${width(topResult(selectedQuery)?.similarity_score)}`}></span></div></div>
                 <div><span>Confidence</span><div class="bar-track"><span style={`width:${width(topResult(selectedQuery)?.confidence_score)}`}></span></div></div>
@@ -835,7 +974,7 @@
           <h2 id="metrics-heading">Metrics</h2>
           <p>Runtime health, traffic, and latency from the local process.</p>
         </div>
-        <button type="button" on:click={refreshMetrics}>Refresh</button>
+        <button type="button" onclick={refreshMetrics}>Refresh</button>
       </div>
       <div class="metrics-grid">
         <article class="metric"><span>Mode</span><strong>{metrics?.mode || 'embedded'}</strong><small>Runtime store profile</small></article>
@@ -867,7 +1006,8 @@
         </div>
         <div class="search-row">
           <label>Namespace<input bind:value={graphNamespace} autocomplete="off" /></label>
-          <button type="button" on:click={loadGraphExplorer}>Load Graph</button>
+          <button type="button" onclick={loadGraphExplorer}>Load Graph</button>
+          <button type="button" class="ghost" onclick={() => toggleLiveEvents(graphNamespace)}>{liveStreamConnected ? 'Stop Live SSE' : 'Stream Live SSE'}</button>
         </div>
       </div>
       {#if graphMessage}<p class="muted">{graphMessage}</p>{/if}
@@ -884,7 +1024,7 @@
                 <line x1={edge.x1} y1={edge.y1} x2={edge.x2} y2={edge.y2} class={`graph-edge ${edge.kind}`} />
               {/each}
               {#each graphData.nodes as node}
-                <g class="graph-node" on:click={() => (graphSelectedNode = node)} role="button" tabindex="0">
+                <g class="graph-node" onclick={() => (graphSelectedNode = node)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') graphSelectedNode = node }} role="button" tabindex="0">
                   <circle cx={node.x} cy={node.y} r="18" class={`tier-${node.credibilityTier}`} />
                   <text x={node.x} y={node.y + 4} text-anchor="middle" class="node-conf">{Math.round((node.confidence || 0) * 100)}</text>
                   <text x={node.x} y={node.y + 32} text-anchor="middle" class="node-label">{String(node.source_id || node.id).slice(0, 14)}</text>
@@ -904,7 +1044,7 @@
                 <strong>{graphSelectedNode.text || graphSelectedNode.id}</strong>
                 <span>source {graphSelectedNode.source_id || 'unknown'} · credibility {Number(graphSelectedNode.source_credibility || 0).toFixed(2)} · confidence {Number(graphSelectedNode.confidence || 0).toFixed(2)}</span>
               </div>
-              <button type="button" class="ghost" on:click={() => inspectFromGraph(String(graphSelectedNode?.id || ''))}>Open in Debugger</button>
+              <button type="button" class="ghost" onclick={() => inspectFromGraph(String(graphSelectedNode?.id || ''))}>Open in Debugger</button>
             </article>
           {/if}
           <h4>Contradiction Clusters ({graphData?.contradictionClusters.length ?? 0})</h4>
@@ -936,7 +1076,7 @@
         </div>
         <div class="inspect-row">
           <label style="flex:1">DSL Query<input bind:value={dslQuery} placeholder='search "TLS" | top 10' autocomplete="off" /></label>
-          <button type="button" on:click={runDSLWorkbench}>Execute DSL</button>
+          <button type="button" onclick={runDSLWorkbench}>Execute DSL</button>
         </div>
         {#if dslMessage}<p class="muted">{dslMessage}</p>{/if}
         {#if dslResponse && Array.isArray(dslResponse.results)}
@@ -974,10 +1114,27 @@
           <label>Status<input bind:value={reviewStatusFilter} placeholder="open / assigned" autocomplete="off" /></label>
           <label>Owner<input bind:value={reviewOwnerFilter} placeholder="alice" autocomplete="off" /></label>
           <label>Source<input bind:value={reviewSourceFilter} placeholder="source-id" autocomplete="off" /></label>
-          <button type="button" on:click={refreshOperations}>Refresh</button>
+          <button type="button" onclick={refreshOperations}>Refresh</button>
+          <button type="button" class="ghost" onclick={() => toggleLiveEvents(opsNamespace)}>{liveStreamConnected ? 'Stop SSE' : 'Live SSE'}</button>
         </div>
       </div>
       {#if opsMessage}<p class="muted">{opsMessage}</p>{/if}
+
+      <section class="panel" style="margin-bottom: 1rem;">
+        <div class="panel-title">
+          <h3>Live Event Stream ({liveEvents.length})</h3>
+          <span class="muted">{liveStreamStatus}</span>
+        </div>
+        {#if liveEvents.length === 0}
+          <p class="muted">Click Live SSE to subscribe to real-time belief, feedback, and branch events.</p>
+        {:else}
+          {#each liveEvents.slice(0, 8) as ev}
+            <article class="result">
+              <div><strong>{ev.type}</strong><span>{ev.namespace} · {formatDate(String(ev.tx_time || ''))} · {shortID(String(ev.id || ''))}</span></div>
+            </article>
+          {/each}
+        {/if}
+      </section>
 
       <section class="panel" style="margin-bottom: 1rem;">
         <div class="panel-title">
@@ -985,8 +1142,8 @@
           <div class="result-actions">
             <label>Min Refutations<input bind:value={quarantineMinRefutations} style="width:4rem" inputmode="numeric" /></label>
             <label>Max Cred<input bind:value={quarantineMaxCredibility} style="width:4.5rem" /></label>
-            <button type="button" class="ghost" on:click={() => runQuarantine(false)}>Dry-Run Preview</button>
-            <button type="button" on:click={() => runQuarantine(true)}>Execute Quarantine</button>
+            <button type="button" class="ghost" onclick={() => runQuarantine(false)}>Dry-Run Preview</button>
+            <button type="button" onclick={() => runQuarantine(true)}>Execute Quarantine</button>
           </div>
         </div>
         {#if quarantineMessage}<p class="muted">{quarantineMessage}</p>{/if}
@@ -997,7 +1154,7 @@
                 <strong>{cand.source_id}</strong>
                 <span>credibility {Number(cand.effective_credibility || 0).toFixed(2)} · refuted {cand.refuted_count || 0} · {cand.applied || cand.already_quarantined ? 'quarantined' : 'candidate'}</span>
               </div>
-              <button type="button" class="ghost" on:click={() => rollbackQuarantine(String(cand.source_id))}>Rollback</button>
+              <button type="button" class="ghost" onclick={() => rollbackQuarantine(String(cand.source_id))}>Rollback</button>
             </article>
           {/each}
         {/if}
@@ -1013,8 +1170,8 @@
               <article class="result">
                 <div><strong>{item.type} · {item.review_id}</strong><span>priority {Number(item.priority || 0).toFixed(2)} · {item.reason || item.suggested || ''}</span></div>
                 <div class="result-actions">
-                  <button type="button" class="ghost" on:click={() => resolveReviewItem(String(item.review_id), 'resolved')}>Resolve</button>
-                  <button type="button" class="ghost" on:click={() => resolveReviewItem(String(item.review_id), 'snoozed')}>Snooze</button>
+                  <button type="button" class="ghost" onclick={() => resolveReviewItem(String(item.review_id), 'resolved')}>Resolve</button>
+                  <button type="button" class="ghost" onclick={() => resolveReviewItem(String(item.review_id), 'snoozed')}>Snooze</button>
                 </div>
               </article>
             {/each}
@@ -1030,8 +1187,8 @@
               <article class="result">
                 <div><strong>{cand.content || cand.candidate_id}</strong><span>source {cand.source_id || 'unknown'}</span></div>
                 <div class="result-actions">
-                  <button type="button" class="ghost" on:click={() => decideCandidate(String(cand.candidate_id), 'approve')}>Approve</button>
-                  <button type="button" class="ghost" on:click={() => decideCandidate(String(cand.candidate_id), 'reject')}>Reject</button>
+                  <button type="button" class="ghost" onclick={() => decideCandidate(String(cand.candidate_id), 'approve')}>Approve</button>
+                  <button type="button" class="ghost" onclick={() => decideCandidate(String(cand.candidate_id), 'reject')}>Reject</button>
                 </div>
               </article>
             {/each}
@@ -1043,7 +1200,7 @@
         <section class="panel">
           <div class="panel-title">
             <h3>Recovery Backlog ({pendingWrites.length})</h3>
-            <button type="button" class="ghost" on:click={reconcileRecovery}>Reconcile</button>
+            <button type="button" class="ghost" onclick={reconcileRecovery}>Reconcile</button>
           </div>
           {#if pendingWrites.length === 0}
             <p class="muted">No pending recovery write intents.</p>
@@ -1056,11 +1213,62 @@
           <h3>Time Travel Snapshot</h3>
           <div class="search-row">
             <label>As Of (RFC3339)<input bind:value={timeTravelAsOf} autocomplete="off" /></label>
-            <button type="button" on:click={runTimeTravel}>Query</button>
+            <button type="button" onclick={runTimeTravel}>Query</button>
           </div>
           {#if timeTravelOutput}<pre>{timeTravelOutput}</pre>{/if}
         </section>
       </div>
+    </section>
+  {/if}
+
+  {#if activeTab === 'keys'}
+    <section class="operations" aria-labelledby="keys-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="keys-heading">API Key Management</h2>
+          <p>Issue rotatable, tenant-scoped bearer keys and revoke compromised credentials immediately.</p>
+        </div>
+        <button type="button" class="ghost" onclick={refreshAPIKeys}>Refresh Keys</button>
+      </div>
+      {#if apiKeyMessage}<p class="muted">{apiKeyMessage}</p>{/if}
+      {#if createdRawKey}
+        <section class="panel" style="margin-bottom: 1rem;">
+          <strong>One-Time API Secret (save now):</strong>
+          <pre>{createdRawKey}</pre>
+        </section>
+      {/if}
+      <section class="panel" style="margin-bottom: 1rem;">
+        <h3>Issue New API Key</h3>
+        <div class="search-row">
+          <label>Tenant<input bind:value={newKeyTenant} autocomplete="off" /></label>
+          <label>Name<input bind:value={newKeyName} placeholder="ci-agent" autocomplete="off" /></label>
+          <label>TTL (seconds)<input bind:value={newKeyTTL} inputmode="numeric" autocomplete="off" /></label>
+        </div>
+        <div class="search-row" style="margin-top: 0.5rem;">
+          <label><input type="checkbox" bind:checked={newKeyPermRead} /> read</label>
+          <label><input type="checkbox" bind:checked={newKeyPermWrite} /> write</label>
+          <label><input type="checkbox" bind:checked={newKeyPermAdmin} /> admin</label>
+          <button type="button" onclick={createAPIKey}>Create API Key</button>
+        </div>
+      </section>
+      <section class="panel">
+        <h3>Issued Keys ({apiKeys.length})</h3>
+        {#if apiKeys.length === 0}
+          <p class="muted">No dynamic API keys issued yet.</p>
+        {:else}
+          {#each apiKeys as key}
+            <article class="result">
+              <div>
+                <strong>{key.name || key.prefix} ({key.prefix})</strong>
+                <span>tenant {key.tenant} · perms {Array.isArray(key.permissions) ? key.permissions.join(', ') : ''} · {key.revoked_at ? `revoked ${formatDate(String(key.revoked_at))}` : 'active'}</span>
+              </div>
+              {#if !key.revoked_at}
+                <button type="button" class="ghost" onclick={() => revokeAPIKey(String(key.id))}>Revoke</button>
+              {/if}
+            </article>
+          {/each}
+        {/if}
+      </section>
     </section>
   {/if}
 
@@ -1077,7 +1285,7 @@
           <label>Namespace<input bind:value={searchNamespace} autocomplete="off" /></label>
           <label>Search<input bind:value={searchQuery} placeholder="text, source, label, or UUID" autocomplete="off" /></label>
           <label>Limit<input bind:value={searchLimit} inputmode="numeric" autocomplete="off" /></label>
-          <button type="button" on:click={runSearch}>Search</button>
+          <button type="button" onclick={runSearch}>Search</button>
         </div>
         {#if searchMessage || searchResults.length > 0}
           <div class="results">
@@ -1085,7 +1293,7 @@
             {#each searchResults as result}
               <article class="result">
                 <div><strong>{result.text || result.id}</strong><span>{result.id} | {result.source_id || 'unknown source'} | confidence {(result.confidence || 0).toFixed(2)} | {result.match_reason}</span></div>
-                <div class="result-actions"><button type="button" class="ghost" on:click={() => inspectResult(result)}>Inspect</button><button type="button" class="ghost" on:click={() => addCompareTarget(result)}>Compare</button></div>
+                <div class="result-actions"><button type="button" class="ghost" onclick={() => inspectResult(result)}>Inspect</button><button type="button" class="ghost" onclick={() => addCompareTarget(result)}>Compare</button></div>
               </article>
             {/each}
           </div>
@@ -1093,7 +1301,7 @@
         <div class="inspect-row">
           <label>Namespace<input bind:value={debugNamespace} autocomplete="off" /></label>
           <label>Node ID<input bind:value={debugID} placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" /></label>
-          <button type="button" on:click={inspectNode}>Inspect</button>
+          <button type="button" onclick={inspectNode}>Inspect</button>
         </div>
 
         {#if debugAudit?.epistemics}
@@ -1110,10 +1318,10 @@
                 <small>v{debugAudit.Node?.Version || 0}</small>
                 {#if !debugEvaluationID}
                   <div class="result-actions">
-                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('validate')}>Validate</button>
-                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('refute')}>Refute</button>
-                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('useful')}>Useful</button>
-                    <button type="button" class="ghost" on:click={() => sendClaimFeedback('stale')}>Stale</button>
+                    <button type="button" class="ghost" onclick={() => sendClaimFeedback('validate')}>Validate</button>
+                    <button type="button" class="ghost" onclick={() => sendClaimFeedback('refute')}>Refute</button>
+                    <button type="button" class="ghost" onclick={() => sendClaimFeedback('useful')}>Useful</button>
+                    <button type="button" class="ghost" onclick={() => sendClaimFeedback('stale')}>Stale</button>
                   </div>
                 {/if}
                 {#if feedbackMessage}<small>{feedbackMessage}</small>{/if}
@@ -1209,7 +1417,7 @@
                         <p>{path.other_text || path.other_node_id}</p>
                         <small>{shortID(path.claim_id)} -> {path.edge_weight ? score(path.edge_weight) : '1.000'} -> {shortID(path.other_node_id)} · gap {score(path.confidence_gap)}</small>
                       </div>
-                      <button type="button" class="ghost" on:click={() => compareContradiction(path)}>Compare</button>
+                      <button type="button" class="ghost" onclick={() => compareContradiction(path)}>Compare</button>
                     </article>
                   {/each}
                 {:else}
@@ -1225,7 +1433,7 @@
                 {#if debugAudit.epistemics.graph_context.length > 0}
                   <div class="graph-list">
                     {#each debugAudit.epistemics.graph_context as node}
-                      <button type="button" class="graph-row" on:click={() => inspectGraphNode(node)}>
+                      <button type="button" class="graph-row" onclick={() => inspectGraphNode(node)}>
                         <span class="relation">{node.relation}</span>
                         <strong>{node.text || node.node_id}</strong>
                         <small>{shortID(node.node_id)} · {node.source_id || 'unknown source'} · confidence {score(node.confidence)}</small>
@@ -1256,7 +1464,7 @@
           <label>Left node<input bind:value={compareLeft} placeholder="Node UUID" autocomplete="off" /></label>
           <label>Right node<input bind:value={compareRight} placeholder="Node UUID" autocomplete="off" /></label>
           <label>Query text<input bind:value={compareQuery} placeholder="optional query context" autocomplete="off" /></label>
-          <button type="button" on:click={compareRank}>Compare</button>
+          <button type="button" onclick={compareRank}>Compare</button>
         </div>
         {#if compareSummary}<p class="compare-summary">{compareSummary}</p>{/if}
         <pre>{compareOutput}</pre>

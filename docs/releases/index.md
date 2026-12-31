@@ -4,12 +4,13 @@ title: Releases
 
 # Releases
 
-[v1.7.0 release](v1.7.0)
+[v1.8.0 release](v1.8.0)
 
 Release notes are the high-level map of what changed, why it matters, and which docs to read next. The main docs track the latest stable release; feature tables include the version where major capabilities were introduced.
 
 | Release | Date | Theme |
 |:--------|:-----|:------|
+| [v1.8.0](v1.8.0) | 2026-12-31 | Live Admin UI v3, supply-chain signing, and public benchmark CI: Svelte 5 runes migration (zero warnings) + live SSE stream + API Keys tab, SPDX 2.3 SBOM + SLSA provenance + Cosign hooks, LongMemEval/LoCoMo/Contradiction-Stress suite |
 | [v1.7.0](v1.7.0) | 2026-12-31 | Multi-agent merge workflows, virtual views, and ecosystem sync: quorum branch endorsements + review queue integration, weighted cross-namespace virtual read views, Python/TS SDK enterprise parity + OIDC token providers, kitchen-sink v2.0.0 |
 | [v1.6.0](v1.6.0) | 2026-12-31 | Retrieval quality, edge compression, and Postgres scale: BM25 + HTTP reranker, Postgres read-replica routing + migration 007, incremental/object-store snapshots, BadgerDB int8 quantization |
 | [v1.5.0](v1.5.0) | 2026-12-31 | Production compliance and policy engine: persistent GDPR signing keys + JWKS, AWS/GCP KMS + online DEK rotation, declarative namespace governance policies |

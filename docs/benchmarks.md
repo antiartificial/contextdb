@@ -86,6 +86,22 @@ go test -v ./bench -run TestBenchmarkScoreboardContextDBVsPlainRAG -count=1
 | Temporal shift accuracy | 0.0% | 100.0% | +100.0 pp |
 | Feedback & utility ranking | 0.0% | 100.0% | +100.0 pp |
 
+## Standardized Public Benchmark Suite (`LongMemEval`, `LoCoMo`, `Contradiction-Stress`)
+
+Reproduce the CI-verified standardized evaluation suite (`bench/suite_v18_test.go`) and export Markdown + JSON summaries with:
+
+```bash
+bash scripts/run-benchmarks.sh bench-summary.json bench-summary.md
+```
+
+| Suite | Cases | Plain Cosine RAG Top-1 | ContextDB Top-1 | Delta | p50 (ms) | p95 (ms) |
+|:------|------:|-----------------------:|----------------:|------:|---------:|---------:|
+| LongMemEval (Temporal Supersession) | 12 | 0.0% | 100.0% | +100.0 pp | 0.029 | 0.087 |
+| LoCoMo (Multi-Session + Virtual View) | 12 | 0.0% | 100.0% | +100.0 pp | 0.037 | 0.060 |
+| Contradiction-Stress (Poisoning + Refutation) | 12 | 0.0% | 100.0% | +100.0 pp | 0.021 | 0.025 |
+
+> Note: Latency figures above were measured locally on embedded in-memory storage during deterministic CI evaluation (`go test -v -count=1 ./bench -run TestBenchmarkSuiteLongMemEvalLoCoMoContradiction`). Re-run on target hardware before comparing cross-host latency.
+
 ## MTEB retrieval quality
 
 The MTEB benchmark (`bench/mteb/`) evaluates retrieval quality using standard information retrieval metrics:
