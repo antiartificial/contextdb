@@ -41,3 +41,9 @@ const (
 // fields (ID, Labels, Properties, Confidence, TxTime, etc.) without
 // importing the internal/core package.
 type Node = core.Node
+
+// GovernancePolicy configures namespace TTL, PII redaction, source lists, and ABAC tags.
+type GovernancePolicy = core.GovernancePolicy
+
+// Provenance binds a claim to its originating agent, session, tool call, and source URL.
+type Provenance = core.Provenance
