@@ -17,13 +17,20 @@ import (
 // "contradicts" edges. Uses nearest-neighbour candidates from the
 // admission check.
 type ConflictDetector struct {
-	graph store.GraphStore
-	llm   extract.Provider // optional — nil means heuristic-only
+	graph      store.GraphStore
+	llm        extract.Provider // optional — nil means heuristic-only
+	classifier ContradictionClassifier
 }
 
 // NewConflictDetector returns a conflict detector.
 func NewConflictDetector(graph store.GraphStore, llm extract.Provider) *ConflictDetector {
 	return &ConflictDetector{graph: graph, llm: llm}
+}
+
+// WithClassifier attaches a pluggable NLI contradiction classifier.
+func (d *ConflictDetector) WithClassifier(c ContradictionClassifier) *ConflictDetector {
+	d.classifier = c
+	return d
 }
 
 // DetectResult holds the outcome of a conflict scan.
@@ -128,6 +135,14 @@ func temporalOverlap(a, b core.Node) bool {
 
 // assessContradiction returns P(contradiction) between two nodes.
 func (d *ConflictDetector) assessContradiction(ctx context.Context, a, b core.Node) (float64, error) {
+	if d.classifier != nil {
+		textA, textB := nodeText(a), nodeText(b)
+		if textA != "" && textB != "" {
+			if score, err := d.classifier.ScoreContradiction(ctx, textA, textB); err == nil {
+				return score, nil
+			}
+		}
+	}
 	if d.llm != nil {
 		return d.llmAssess(ctx, a, b)
 	}

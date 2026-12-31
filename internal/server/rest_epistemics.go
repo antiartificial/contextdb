@@ -65,6 +65,7 @@ func (s *RESTServer) handleGDPRErase(w http.ResponseWriter, r *http.Request) {
 	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
 	var req struct {
 		SourceID    string `json:"source_id"`
+		EntityName  string `json:"entity_name,omitempty"`
 		Reason      string `json:"reason"`
 		EffectiveAt string `json:"effective_at,omitempty"`
 	}
@@ -72,8 +73,8 @@ func (s *RESTServer) handleGDPRErase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if strings.TrimSpace(req.SourceID) == "" {
-		writeError(w, http.StatusBadRequest, fmt.Errorf("source_id is required"))
+	if strings.TrimSpace(req.SourceID) == "" && strings.TrimSpace(req.EntityName) == "" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("source_id or entity_name is required"))
 		return
 	}
 	var effectiveAt time.Time
@@ -90,6 +91,7 @@ func (s *RESTServer) handleGDPRErase(w http.ResponseWriter, r *http.Request) {
 	report, err := proc.ProcessErasure(r.Context(), compact.ErasureRequest{
 		Namespace:   ns,
 		SourceID:    req.SourceID,
+		EntityName:  req.EntityName,
 		Reason:      req.Reason,
 		EffectiveAt: effectiveAt,
 	})

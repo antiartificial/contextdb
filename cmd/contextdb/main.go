@@ -15,6 +15,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/buildinfo"
 	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/embedding"
+	"github.com/antiartificial/contextdb/internal/ingest"
 	"github.com/antiartificial/contextdb/internal/retrieval"
 	"github.com/antiartificial/contextdb/internal/server"
 	"github.com/antiartificial/contextdb/internal/store"
@@ -98,6 +99,9 @@ func runServe(args []string) {
 	rerankerURL := fs.String("reranker-url", os.Getenv("CONTEXTDB_RERANKER_URL"), "optional HTTP reranker endpoint URL (Cohere/Jina/Voyage/local)")
 	rerankerModel := fs.String("reranker-model", getenv("CONTEXTDB_RERANKER_MODEL", "rerank-v3.5"), "HTTP reranker model name")
 	rerankerAPIKey := fs.String("reranker-api-key", os.Getenv("CONTEXTDB_RERANKER_API_KEY"), "optional HTTP reranker bearer API key")
+	nliURL := fs.String("nli-url", os.Getenv("CONTEXTDB_NLI_URL"), "optional HTTP NLI contradiction classifier endpoint URL")
+	nliModel := fs.String("nli-model", os.Getenv("CONTEXTDB_NLI_MODEL"), "optional HTTP NLI contradiction classifier model name")
+	nliAPIKey := fs.String("nli-api-key", os.Getenv("CONTEXTDB_NLI_API_KEY"), "optional HTTP NLI contradiction classifier bearer token")
 	quantizeDefault, err := parseBoolEnv("CONTEXTDB_BADGER_QUANTIZE_INT8", false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
@@ -254,20 +258,30 @@ func runServe(args []string) {
 		reranker = rr
 	}
 
+	var nliClassifier ingest.ContradictionClassifier
+	if strings.TrimSpace(*nliURL) != "" {
+		nliClassifier = &ingest.HTTPContradictionClassifier{
+			Endpoint: *nliURL,
+			Model:    *nliModel,
+			APIKey:   *nliAPIKey,
+		}
+	}
+
 	opts := client.Options{
-		Mode:               client.Mode(*mode),
-		DataDir:            *dataDir,
-		DSN:                *dsn,
-		ReadDSN:            *readDSN,
-		Addr:               *remoteAddr,
-		AuthToken:          *remoteToken,
-		MaxOpenConns:       *maxOpenConns,
-		PostgresHNSWDims:   *pgHNSWDims,
-		BadgerQuantizeInt8: *badgerQuantizeInt8,
-		DedupWrites:        *dedupWrites,
-		Embedder:           embedder,
-		EmbedModel:         *embedModel,
-		Reranker:           reranker,
+		Mode:                    client.Mode(*mode),
+		DataDir:                 *dataDir,
+		DSN:                     *dsn,
+		ReadDSN:                 *readDSN,
+		Addr:                    *remoteAddr,
+		AuthToken:               *remoteToken,
+		MaxOpenConns:            *maxOpenConns,
+		PostgresHNSWDims:        *pgHNSWDims,
+		BadgerQuantizeInt8:      *badgerQuantizeInt8,
+		DedupWrites:             *dedupWrites,
+		Embedder:                embedder,
+		EmbedModel:              *embedModel,
+		Reranker:                reranker,
+		ContradictionClassifier: nliClassifier,
 		KMSProvider:        kmsProvider,
 		KMSMasterKey:       *kmsMasterKey,
 		Logger:             logger,

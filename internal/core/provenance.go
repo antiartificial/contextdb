@@ -14,6 +14,12 @@ type Provenance struct {
 	PromptSHA256 string     `json:"prompt_sha256,omitempty"`
 	SourceURL    string     `json:"source_url,omitempty"`
 	CapturedAt   *time.Time `json:"captured_at,omitempty"`
+	DocumentID   string     `json:"document_id,omitempty"`
+	ChunkIndex   int        `json:"chunk_index,omitempty"`
+	StartOffset  int        `json:"start_offset,omitempty"`
+	EndOffset    int        `json:"end_offset,omitempty"`
+	Page         int        `json:"page,omitempty"`
+	Section      string     `json:"section,omitempty"`
 }
 
 // IsZero reports whether no provenance fields are populated.
@@ -26,6 +32,12 @@ func (p *Provenance) IsZero() bool {
 		p.ToolCallID == "" &&
 		p.PromptSHA256 == "" &&
 		p.SourceURL == "" &&
+		p.DocumentID == "" &&
+		p.ChunkIndex == 0 &&
+		p.StartOffset == 0 &&
+		p.EndOffset == 0 &&
+		p.Page == 0 &&
+		p.Section == "" &&
 		(p.CapturedAt == nil || p.CapturedAt.IsZero())
 }
 
@@ -55,6 +67,24 @@ func ApplyProvenance(props map[string]any, p *Provenance) map[string]any {
 	}
 	if p.CapturedAt != nil && !p.CapturedAt.IsZero() {
 		m["captured_at"] = p.CapturedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if p.DocumentID != "" {
+		m["document_id"] = p.DocumentID
+	}
+	if p.ChunkIndex > 0 {
+		m["chunk_index"] = p.ChunkIndex
+	}
+	if p.StartOffset > 0 {
+		m["start_offset"] = p.StartOffset
+	}
+	if p.EndOffset > 0 {
+		m["end_offset"] = p.EndOffset
+	}
+	if p.Page > 0 {
+		m["page"] = p.Page
+	}
+	if p.Section != "" {
+		m["section"] = p.Section
 	}
 	props["provenance"] = m
 	return props

@@ -6,7 +6,9 @@ package client
 // conversion is required at call sites.
 
 import (
+	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/core"
+	"github.com/antiartificial/contextdb/internal/ingest"
 	"github.com/antiartificial/contextdb/internal/namespace"
 	"github.com/antiartificial/contextdb/internal/store"
 )
@@ -51,3 +53,12 @@ type Provenance = core.Provenance
 
 // AuditChainReport reports the outcome of verifying the tamper-evident SHA-256 event hash chain.
 type AuditChainReport = store.AuditChainReport
+
+// SleepConsolidateRequest configures episodic-to-semantic sleep consolidation.
+type SleepConsolidateRequest = compact.SleepConsolidateRequest
+
+// SleepConsolidateReport summarizes distilled semantic claims and archived episodes.
+type SleepConsolidateReport = compact.SleepConsolidateReport
+
+// ContradictionClassifier scores contradiction probability between two claims.
+type ContradictionClassifier = ingest.ContradictionClassifier

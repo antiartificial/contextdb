@@ -244,6 +244,9 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		props["epistemic_type"] = req.EpistemicType
 	}
 	props = core.ApplyProvenance(props, req.Provenance)
+	if matchedEntities := h.matchCanonicalEntities(ctx, req.Content+" "+req.SourceID); len(matchedEntities) > 0 {
+		props["canonical_entities"] = matchedEntities
+	}
 
 	nodeID := req.NodeID
 	if nodeID == uuid.Nil {
@@ -384,7 +387,8 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 	// Conflict detection (if we have nearest neighbours to check against)
 	var conflictIDs []uuid.UUID
 	if len(nearest) > 0 {
-		detector := ingest.NewConflictDetector(h.db.graph, h.db.opts.LLMProvider)
+		detector := ingest.NewConflictDetector(h.db.graph, h.db.opts.LLMProvider).
+			WithClassifier(h.db.opts.ContradictionClassifier)
 		cResult, cErr := detector.Detect(ctx, candidate, nearest)
 		if cErr != nil {
 			h.db.logger.Warn("conflict detection failed", "error", cErr)
