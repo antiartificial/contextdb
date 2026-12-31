@@ -368,12 +368,31 @@ paths:
       summary: Immediately revoke a dynamic API key by ID (requires admin)
       responses:
         "200": { description: Revoked key record }
+  /v1/gdpr/public-keys:
+    get:
+      summary: Publish persistent Ed25519 GDPR signing public keys in RFC 8037 JWKS format
+      responses:
+        "200": { description: OKP Ed25519 JWK Set }
   /v1/gdpr/certificates/verify:
     post:
-      summary: Verify a signed GDPR erasure certificate
+      summary: Verify a signed GDPR erasure certificate against trusted server keys
       responses:
         "200": { description: Valid erasure certificate }
-        "409": { description: Tampered payload or invalid signature }
+        "409": { description: Tampered payload, untrusted key, or invalid signature }
+  /v1/admin/kms/rotate:
+    post:
+      summary: Rotate tenant DEK version and re-encrypt specified namespaces online (requires admin)
+      responses:
+        "200": { description: DEK rotation report }
+  /v1/namespaces/{ns}/policy:
+    get:
+      summary: Fetch declarative namespace governance policy (TTL, PII redaction, source lists, ABAC tags)
+      responses:
+        "200": { description: Governance policy }
+    put:
+      summary: Configure declarative namespace governance policy (requires admin)
+      responses:
+        "200": { description: Saved governance policy }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation

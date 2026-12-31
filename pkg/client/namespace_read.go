@@ -243,6 +243,15 @@ func (h *NamespaceHandle) Retrieve(ctx context.Context, req RetrieveRequest) ([]
 		h.db.metrics.RetrievalErrors.Inc()
 		return nil, fmt.Errorf("retrieve: %w", err)
 	}
+	if pol, err := h.GovernancePolicy(ctx); err == nil && pol != nil && (len(pol.RequiredTags) > 0 || len(pol.DeniedTags) > 0) {
+		filtered := scored[:0]
+		for _, item := range scored {
+			if pol.AllowsNode(item.Node) {
+				filtered = append(filtered, item)
+			}
+		}
+		scored = filtered
+	}
 
 	h.db.metrics.RetrievalLatency.ObserveDuration(time.Since(start))
 	h.db.metrics.RetrievalResults.Set(float64(len(scored)))

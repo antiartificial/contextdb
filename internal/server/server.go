@@ -34,6 +34,7 @@ type Config struct {
 	AuthTokens     string
 	OIDC           OIDCConfig
 	DynamicAPIKeys bool
+	GDPRSigningKey string
 	TLSCertFile    string
 	TLSKeyFile     string
 	CORSOrigins    []string
@@ -169,7 +170,7 @@ func (s *Server) Start() error {
 	// REST server
 	s.tracer = observe.NewTracer(s.config.OTLPEndpoint, "contextdb")
 	limiter := NewTenantRateLimiter(s.config.RateLimitRPS, s.config.RateLimitBurst, s.reg)
-	restSvc := NewRESTServer(s.db)
+	restSvc := NewRESTServer(s.db).WithGDPRSigningKey(s.config.GDPRSigningKey)
 	restHandler := httpMetricsMiddleware(s.reg,
 		corsMiddleware(s.config.CORSOrigins,
 			maxBodyBytesMiddleware(s.config.MaxBodyBytes,

@@ -183,7 +183,7 @@ func requiredPermission(r *http.Request) Permission {
 	if p == "/metrics" || strings.HasPrefix(p, "/debug/") {
 		return PermAdmin
 	}
-	if p == "/graphql" {
+	if p == "/graphql" || p == "/v1/gdpr/certificates/verify" {
 		return PermRead
 	}
 	if route, ok := namespaceRoute(p); ok {
@@ -191,6 +191,7 @@ func requiredPermission(r *http.Request) Permission {
 		if route == "review/handoff-webhooks/deliver" ||
 			route == "review/handoff-webhooks/retry" ||
 			route == "acquisition/execute" ||
+			(route == "policy" && r.Method == http.MethodPut) ||
 			strings.HasPrefix(route, "acquisition/review/") ||
 			strings.HasPrefix(route, "review/worker/") ||
 			strings.HasPrefix(route, "recovery/") ||

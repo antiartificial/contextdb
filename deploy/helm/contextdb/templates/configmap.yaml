@@ -42,6 +42,22 @@ data:
   {{- if .Values.auth.oidc.permissionsClaim }}
   CONTEXTDB_OIDC_PERMISSIONS_CLAIM: {{ .Values.auth.oidc.permissionsClaim | quote }}
   {{- end }}
+  {{- if .Values.kms.provider }}
+  CONTEXTDB_KMS_PROVIDER: {{ .Values.kms.provider | quote }}
+  {{- end }}
+  {{- if .Values.kms.awsRegion }}
+  CONTEXTDB_KMS_AWS_REGION: {{ .Values.kms.awsRegion | quote }}
+  {{- end }}
+  {{- if .Values.kms.awsKeyId }}
+  CONTEXTDB_KMS_AWS_KEY_ID: {{ .Values.kms.awsKeyId | quote }}
+  {{- end }}
+  {{- if .Values.kms.gcpKeyName }}
+  CONTEXTDB_KMS_GCP_KEY_NAME: {{ .Values.kms.gcpKeyName | quote }}
+  {{- end }}
+  {{- if .Values.kms.vaultAddr }}
+  CONTEXTDB_KMS_VAULT_ADDR: {{ .Values.kms.vaultAddr | quote }}
+  CONTEXTDB_KMS_VAULT_KEY: {{ .Values.kms.vaultKey | default "contextdb" | quote }}
+  {{- end }}
   {{- if .Values.config.workers.enabled }}
   CONTEXTDB_WORKERS_ENABLED: "true"
   CONTEXTDB_WORKER_NAMESPACES: {{ .Values.config.workers.namespaces | quote }}

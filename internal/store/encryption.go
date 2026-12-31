@@ -175,12 +175,13 @@ func (v *VaultTransitKMSProvider) doRequest(ctx context.Context, path string, bo
 }
 
 type encryptedEnvelope struct {
-	Version int    `json:"v"`
-	Alg     string `json:"alg"`
-	KeyID   string `json:"kid"`
-	Tenant  string `json:"tenant"`
-	Nonce   string `json:"nonce"`
-	CT      string `json:"ct"`
+	Version    int    `json:"v"`
+	KeyVersion int    `json:"kv,omitempty"`
+	Alg        string `json:"alg"`
+	KeyID      string `json:"kid"`
+	Tenant     string `json:"tenant"`
+	Nonce      string `json:"nonce"`
+	CT         string `json:"ct"`
 }
 
 // Operational metadata keys preserved outside the encrypted property payload
@@ -203,17 +204,19 @@ type EncryptedGraphStore struct {
 	kv    KVStore
 	kms   KMSProvider
 
-	mu   sync.RWMutex
-	deks map[string][]byte // tenant -> 32-byte plaintext DEK
+	mu        sync.RWMutex
+	deks      map[string][]byte // "tenant:vN" -> 32-byte plaintext DEK
+	activeVer map[string]int    // tenant -> active DEK version
 }
 
 // NewEncryptedGraphStore decorates inner with KMS envelope encryption.
 func NewEncryptedGraphStore(inner GraphStore, kv KVStore, kms KMSProvider) *EncryptedGraphStore {
 	return &EncryptedGraphStore{
-		inner: inner,
-		kv:    kv,
-		kms:   kms,
-		deks:  make(map[string][]byte),
+		inner:     inner,
+		kv:        kv,
+		kms:       kms,
+		deks:      make(map[string][]byte),
+		activeVer: make(map[string]int),
 	}
 }
 
@@ -290,7 +293,8 @@ func (e *EncryptedGraphStore) encryptNode(ctx context.Context, n core.Node) (cor
 	}
 
 	tenant := tenantForNamespace(n.Namespace)
-	dek, err := e.tenantDEK(ctx, tenant)
+	keyVer := e.activeDEKVersion(ctx, tenant)
+	dek, err := e.tenantDEKVersion(ctx, tenant, keyVer)
 	if err != nil {
 		return core.Node{}, err
 	}
@@ -314,12 +318,13 @@ func (e *EncryptedGraphStore) encryptNode(ctx context.Context, n core.Node) (cor
 	ct := aead.Seal(nil, nonce, rawSensitive, aad)
 
 	plain[encryptedPropKey] = encryptedEnvelope{
-		Version: 1,
-		Alg:     "AES-256-GCM",
-		KeyID:   e.kms.KeyID(),
-		Tenant:  tenant,
-		Nonce:   base64.StdEncoding.EncodeToString(nonce),
-		CT:      base64.StdEncoding.EncodeToString(ct),
+		Version:    1,
+		KeyVersion: keyVer,
+		Alg:        "AES-256-GCM",
+		KeyID:      e.kms.KeyID(),
+		Tenant:     tenant,
+		Nonce:      base64.StdEncoding.EncodeToString(nonce),
+		CT:         base64.StdEncoding.EncodeToString(ct),
 	}
 	out := n
 	out.Properties = plain
@@ -346,7 +351,11 @@ func (e *EncryptedGraphStore) decryptNode(ctx context.Context, n *core.Node) (*c
 	if tenant == "" {
 		tenant = tenantForNamespace(n.Namespace)
 	}
-	dek, err := e.tenantDEK(ctx, tenant)
+	keyVer := env.KeyVersion
+	if keyVer <= 0 {
+		keyVer = 1
+	}
+	dek, err := e.tenantDEKVersion(ctx, tenant, keyVer)
 	if err != nil {
 		return nil, err
 	}
