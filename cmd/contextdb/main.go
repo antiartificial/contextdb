@@ -116,10 +116,18 @@ func runServe(args []string) {
 		os.Exit(2)
 	}
 	dynamicAPIKeys := fs.Bool("dynamic-api-keys", dynamicKeysDefault, "enable KV-backed dynamic API key authentication and /v1/admin/keys lifecycle")
+	kmsProviderName := fs.String("kms-provider", os.Getenv("CONTEXTDB_KMS_PROVIDER"), "KMS provider (local, vault, aws, gcp)")
 	kmsMasterKey := fs.String("kms-master-key", os.Getenv("CONTEXTDB_KMS_MASTER_KEY"), "optional local master key for AES-256-GCM envelope encryption of node properties")
 	kmsVaultAddr := fs.String("kms-vault-addr", os.Getenv("CONTEXTDB_KMS_VAULT_ADDR"), "optional HashiCorp Vault Transit address for KMS envelope encryption")
 	kmsVaultToken := fs.String("kms-vault-token", os.Getenv("CONTEXTDB_KMS_VAULT_TOKEN"), "optional HashiCorp Vault token for KMS envelope encryption")
 	kmsVaultKey := fs.String("kms-vault-key", getenv("CONTEXTDB_KMS_VAULT_KEY", "contextdb"), "HashiCorp Vault Transit key name")
+	kmsAWSRegion := fs.String("kms-aws-region", getenv("CONTEXTDB_KMS_AWS_REGION", os.Getenv("AWS_REGION")), "AWS KMS region")
+	kmsAWSKeyID := fs.String("kms-aws-key-id", os.Getenv("CONTEXTDB_KMS_AWS_KEY_ID"), "AWS KMS key ID or alias")
+	kmsAWSEndpoint := fs.String("kms-aws-endpoint", os.Getenv("CONTEXTDB_KMS_AWS_ENDPOINT"), "optional AWS KMS endpoint override")
+	kmsGCPKeyName := fs.String("kms-gcp-key-name", os.Getenv("CONTEXTDB_KMS_GCP_KEY_NAME"), "GCP Cloud KMS CryptoKey resource name")
+	kmsGCPToken := fs.String("kms-gcp-token", os.Getenv("CONTEXTDB_KMS_GCP_TOKEN"), "GCP Cloud KMS OAuth2 bearer token")
+	kmsGCPEndpoint := fs.String("kms-gcp-endpoint", os.Getenv("CONTEXTDB_KMS_GCP_ENDPOINT"), "optional GCP Cloud KMS endpoint override")
+	gdprSigningKey := fs.String("gdpr-signing-key", os.Getenv("CONTEXTDB_GDPR_SIGNING_KEY"), "optional persistent Ed25519 signing key (PEM, hex, or base64) for GDPR erasure certificates")
 	dedupDefault, err := parseBoolEnv("CONTEXTDB_DEDUP_WRITES", false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
@@ -177,13 +185,48 @@ func runServe(args []string) {
 	}
 
 	var kmsProvider store.KMSProvider
-	if strings.TrimSpace(*kmsVaultAddr) != "" {
+	switch strings.ToLower(strings.TrimSpace(*kmsProviderName)) {
+	case "vault":
 		vp, err := store.NewVaultTransitKMSProvider(*kmsVaultAddr, *kmsVaultToken, *kmsVaultKey, nil)
 		if err != nil {
 			logger.Error("failed to configure vault kms", "error", err)
 			os.Exit(2)
 		}
 		kmsProvider = vp
+	case "aws":
+		ap, err := store.NewAWSKMSProvider(store.AWSKMSConfig{
+			Region:          *kmsAWSRegion,
+			KeyID:           *kmsAWSKeyID,
+			AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
+			SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+			SessionToken:    os.Getenv("AWS_SESSION_TOKEN"),
+			Endpoint:        *kmsAWSEndpoint,
+		})
+		if err != nil {
+			logger.Error("failed to configure aws kms", "error", err)
+			os.Exit(2)
+		}
+		kmsProvider = ap
+	case "gcp":
+		gp, err := store.NewGCPKMSProvider(store.GCPKMSConfig{
+			KeyResourceName: *kmsGCPKeyName,
+			AccessToken:     *kmsGCPToken,
+			Endpoint:        *kmsGCPEndpoint,
+		})
+		if err != nil {
+			logger.Error("failed to configure gcp kms", "error", err)
+			os.Exit(2)
+		}
+		kmsProvider = gp
+	default:
+		if strings.TrimSpace(*kmsVaultAddr) != "" {
+			vp, err := store.NewVaultTransitKMSProvider(*kmsVaultAddr, *kmsVaultToken, *kmsVaultKey, nil)
+			if err != nil {
+				logger.Error("failed to configure vault kms", "error", err)
+				os.Exit(2)
+			}
+			kmsProvider = vp
+		}
 	}
 
 	opts := client.Options{
@@ -231,6 +274,7 @@ func runServe(args []string) {
 			PermissionsClaim: *oidcPermsClaim,
 		},
 		DynamicAPIKeys: *dynamicAPIKeys,
+		GDPRSigningKey: *gdprSigningKey,
 		TLSCertFile:    *tlsCert,
 		TLSKeyFile:     *tlsKey,
 		CORSOrigins:    splitComma(*corsOrigins),

@@ -67,6 +67,14 @@ auth:
     tenantClaim: "tenant"
     permissionsClaim: "permissions"
 
+kms:
+  provider: "" # local, vault, aws, or gcp
+  awsRegion: ""
+  awsKeyId: ""
+  gcpKeyName: ""
+  vaultAddr: ""
+  vaultKey: "contextdb"
+
 persistence:
   enabled: true
   size: 1Gi

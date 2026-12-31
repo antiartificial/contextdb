@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.4.0 Release**](docs/releases/v1.4.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.5.0 Release**](docs/releases/v1.5.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.4.0`. Production-ready embedded and Postgres-backed epistemic memory server with OIDC/JWKS auth, rotatable API keys, KMS envelope encryption, signed GDPR erasure certificates, Admin UI v2 (graph explorer, DSL workbench, quarantine triage), staged agent memory branches, tamper-evident provenance chains, scheduled Platt calibration, native MCP server (`contextdb mcp serve`), framework adapters, and SSE + gRPC belief streams.
+**Current release:** `v1.5.0`. Production-ready embedded and Postgres-backed epistemic memory server with OIDC/JWKS auth, rotatable API keys, Local/Vault/AWS/GCP KMS envelope encryption with online DEK rotation, persistent Ed25519 GDPR signing keys + JWKS, declarative namespace governance policies (TTL, PII redaction, source allow/deny, ABAC tags), Admin UI v2, staged agent memory branches, tamper-evident provenance chains, scheduled Platt calibration, native MCP server (`contextdb mcp serve`), framework adapters, and SSE + gRPC belief streams.
 
 
 ## What & Why

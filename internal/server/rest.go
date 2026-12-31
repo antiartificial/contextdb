@@ -4,18 +4,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/antiartificial/contextdb/internal/buildinfo"
+	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/namespace"
 	"github.com/antiartificial/contextdb/internal/retrieval"
 	"github.com/antiartificial/contextdb/internal/store/postgres"
 	"github.com/antiartificial/contextdb/pkg/client"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
 type RESTServer struct {
-	db     *client.DB
-	broker *EventBroker
+	db             *client.DB
+	broker         *EventBroker
+	gdprMu         sync.Mutex
+	gdprSigningKey string
+	gdprKeys       *compact.GDPRKeyStore
 }
 
 // NewRESTServer returns a REST server backed by the given DB.
@@ -87,10 +92,10 @@ func (s *RESTServer) Handler() http.Handler {
 	s.registerRecoveryRoutes(mux)
 	s.registerBranchRoutes(mux)
 	s.registerAPIKeyRoutes(mux)
+	s.registerComplianceRoutes(mux)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/audit/verify", s.handleAuditVerify)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/calibration", s.handleGetCalibration)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/calibration/fit", s.handleFitCalibration)
-	mux.HandleFunc("POST /v1/gdpr/certificates/verify", s.handleVerifyGDPRCertificate)
 
 	// GET /v1/stats
 	mux.HandleFunc("GET /v1/stats", s.handleStats)

@@ -681,4 +681,16 @@ func TestPostgresEnvelopeEncryptionHidesPlaintextInRawRows(t *testing.T) {
 	if !strings.Contains(rawProps, `"_enc"`) {
 		t.Fatalf("expected _enc envelope in raw Postgres row, got: %s", rawProps)
 	}
+
+	// Online DEK rotation on Postgres bumps envelope kv -> 2 while keeping row decryptable.
+	graph, _, _, _ := db.Stores()
+	encGraph := graph.(*store.EncryptedGraphStore)
+	rot, err := encGraph.RotateTenantDEK(ctx, "acme", []string{nsName})
+	if err != nil || rot.NewVersion != 2 || rot.Reencrypted < 1 {
+		t.Fatalf("Postgres DEK rotation failed: err=%v rot=%+v", err, rot)
+	}
+	gotAfter, err := ns.Retrieve(ctx, client.RetrieveRequest{Vector: vec8(3), TopK: 1})
+	if err != nil || len(gotAfter) != 1 || gotAfter[0].Node.Properties["text"] != "Confidential row "+secret {
+		t.Fatalf("retrieve after Postgres DEK rotation failed: err=%v got=%+v", err, gotAfter)
+	}
 }

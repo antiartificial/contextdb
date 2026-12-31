@@ -126,6 +126,31 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		}
 		defer release()
 	}
+
+	// Enforce declarative namespace governance policy at the write boundary.
+	pol, polErr := h.GovernancePolicy(ctx)
+	if polErr != nil {
+		return WriteResult{}, fmt.Errorf("write: load governance policy: %w", polErr)
+	}
+	if pol != nil && !pol.IsEmpty() {
+		if err := pol.ValidateSource(req.SourceID); err != nil {
+			h.db.metrics.IngestRejected.Inc()
+			return WriteResult{Admitted: false, Reason: err.Error()}, nil
+		}
+		if pol.RedactPII {
+			if req.Content != "" {
+				req.Content, _ = core.RedactPIIString(req.Content)
+			}
+			if len(req.Properties) > 0 {
+				cloned := make(map[string]any, len(req.Properties))
+				for k, v := range req.Properties {
+					cloned[k] = v
+				}
+				core.RedactProperties(cloned)
+				req.Properties = cloned
+			}
+		}
+	}
 	fingerprint := ""
 	if (h.db.opts.DedupWrites || req.Dedup) && !req.SkipDedup && req.Content != "" {
 		fingerprint = core.ContentFingerprint(req.Content)
@@ -183,10 +208,14 @@ func (h *NamespaceHandle) Write(ctx context.Context, req WriteRequest) (WriteRes
 		return WriteResult{}, fmt.Errorf("write: resolve source: %w", err)
 	}
 
-	// Set ValidFrom
+	// Set ValidFrom and optional governance default TTL.
 	validFrom := req.ValidFrom
 	if validFrom.IsZero() {
 		validFrom = time.Now()
+	}
+	if req.ValidUntil == nil && pol != nil && pol.DefaultTTLSeconds > 0 {
+		exp := validFrom.Add(time.Duration(pol.DefaultTTLSeconds) * time.Second)
+		req.ValidUntil = &exp
 	}
 
 	// Set confidence. Default writes inherit the source's effective credibility
