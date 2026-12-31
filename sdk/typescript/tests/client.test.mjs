@@ -182,7 +182,7 @@ test('v1.7 enterprise parity, virtual views, quorum endorsements, and async OIDC
   assert.equal((await db.retrieveView({ layers: [{ namespace: 'prod', weight: 1.5 }], text: 'rollout', topK: 5 })).results[0].layer_namespace, 'prod')
 
   const ns = db.namespace('prod')
-  assert.equal((await ns.setGovernancePolicy({ pii_redaction: true })).configured, true)
+  assert.equal((await ns.setGovernancePolicy({ redact_pii: true })).configured, true)
   assert.equal((await ns.branchEndorse('rel', 'agent-a', 'ok')).endorsement_count, 2)
   assert.equal((await ns.branchPromote('rel', { requiredQuorum: 2, queueBlockedForReview: true })).promoted, true)
 

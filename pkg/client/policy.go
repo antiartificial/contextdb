@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/antiartificial/contextdb/internal/core"
+	"github.com/antiartificial/contextdb/internal/store"
 )
 
 // GovernancePolicy loads the persisted GovernancePolicy for this namespace, or nil if none is set.
@@ -39,4 +40,12 @@ func (h *NamespaceHandle) SetGovernancePolicy(ctx context.Context, pol core.Gove
 		return nil, fmt.Errorf("persist governance policy: %w", err)
 	}
 	return &pol, nil
+}
+
+// VerifyAuditChain verifies the SHA-256 hash-chained event log for this namespace.
+func (h *NamespaceHandle) VerifyAuditChain(ctx context.Context) (*AuditChainReport, error) {
+	if h == nil || h.db == nil || h.db.log == nil {
+		return nil, fmt.Errorf("event log unavailable")
+	}
+	return store.VerifyAuditChain(ctx, h.db.log, h.cfg.ID)
 }

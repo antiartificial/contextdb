@@ -8,6 +8,7 @@ package client
 import (
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/namespace"
+	"github.com/antiartificial/contextdb/internal/store"
 )
 
 // ── Namespace modes ───────────────────────────────────────────────────────────
@@ -47,3 +48,6 @@ type GovernancePolicy = core.GovernancePolicy
 
 // Provenance binds a claim to its originating agent, session, tool call, and source URL.
 type Provenance = core.Provenance
+
+// AuditChainReport reports the outcome of verifying the tamper-evident SHA-256 event hash chain.
+type AuditChainReport = store.AuditChainReport

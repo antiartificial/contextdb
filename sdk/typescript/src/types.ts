@@ -33,12 +33,11 @@ export interface ViewRetrieveRequest extends RetrieveRequest {
 /** Declarative namespace governance policy. */
 export interface GovernancePolicy {
   default_ttl_seconds?: number;
-  pii_redaction?: boolean;
-  pii_patterns?: string[];
+  redact_pii?: boolean;
   allowed_sources?: string[];
   denied_sources?: string[];
-  required_labels?: string[];
-  abac_tags?: Record<string, string>;
+  required_tags?: string[];
+  denied_tags?: string[];
 }
 
 /** Dynamic API key creation request. */
