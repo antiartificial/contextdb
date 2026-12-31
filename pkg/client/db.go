@@ -50,6 +50,19 @@ type Options struct {
 	// Example: "postgres://user:pass@localhost:5432/contextdb?sslmode=disable"
 	DSN string
 
+	// ReadDSN is an optional Postgres read-replica connection string for
+	// ModeStandard. When set, read queries route to the replica pool while
+	// writes, deduplication checks, and coordination leases stay on primary.
+	ReadDSN string
+
+	// Reranker is an optional second-stage reranker (e.g. retrieval.HTTPReranker
+	// or retrieval.LLMReranker) applied after hybrid fusion.
+	Reranker retrieval.Reranker
+
+	// BadgerQuantizeInt8 stores BadgerDB HNSW vectors as 1-byte int8 scalar
+	// quantized vectors in memory (4x smaller RAM footprint).
+	BadgerQuantizeInt8 bool
+
 	// Addr is the contextdb server address for ModeRemote.
 	// Example: "localhost:7700"
 	Addr string
@@ -262,7 +275,7 @@ func (db *DB) connectBadger() error {
 
 	inner := bdb.Inner()
 	db.graph = badgerstore.NewGraphStore(inner)
-	vi := badgerstore.NewVectorIndex(inner, badgerstore.HNSWConfig{})
+	vi := badgerstore.NewVectorIndex(inner, badgerstore.HNSWConfig{QuantizeInt8: db.opts.BadgerQuantizeInt8})
 	if err := vi.Load(); err != nil {
 		bdb.Close()
 		return fmt.Errorf("badger load vectors: %w", err)
@@ -327,7 +340,19 @@ func (db *DB) connectPostgres() error {
 	db.kv = pgstore.NewKVStore(inner)
 	db.log = pgstore.NewEventLog(inner)
 	db.pingFn = inner.Ping
-	db.logger.Info("contextdb connected", "mode", "standard", "storage", "postgres", "hnsw_dims", db.opts.PostgresHNSWDims)
+
+	if readDSN := strings.TrimSpace(db.opts.ReadDSN); readDSN != "" {
+		readPool, err := pgstore.NewPool(ctx, readDSN, db.opts.MaxOpenConns)
+		if err != nil {
+			pool.Close()
+			return fmt.Errorf("postgres read replica connect: %w", err)
+		}
+		db.closers = append(db.closers, readPool)
+		rInner := readPool.Inner()
+		db.graph = store.NewReadReplicaGraphStore(db.graph, pgstore.NewGraphStore(rInner))
+		db.vecs = store.NewReadReplicaVectorIndex(db.vecs, pgstore.NewVectorIndex(rInner))
+	}
+	db.logger.Info("contextdb connected", "mode", "standard", "storage", "postgres", "hnsw_dims", db.opts.PostgresHNSWDims, "read_replica", strings.TrimSpace(db.opts.ReadDSN) != "")
 	return nil
 }
 
@@ -418,7 +443,7 @@ func (db *DB) Namespace(name string, mode namespace.Mode) *NamespaceHandle {
 	h := &NamespaceHandle{
 		db:     db,
 		cfg:    cfg,
-		engine: &retrieval.Engine{Graph: db.graph, Vectors: db.vecs, KV: db.kv},
+		engine: &retrieval.Engine{Graph: db.graph, Vectors: db.vecs, KV: db.kv, Reranker: db.opts.Reranker},
 	}
 	db.namespaces[name] = h
 	db.metrics.ActiveNamespaces.Set(float64(len(db.namespaces)))

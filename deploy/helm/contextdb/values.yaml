@@ -85,6 +85,9 @@ postgres:
   dsn: ""
   existingSecret: ""
   existingSecretKey: "CONTEXTDB_DSN"
+  readDsn: ""
+  readExistingSecret: ""
+  readExistingSecretKey: "CONTEXTDB_READ_DSN"
 
 extraEnv: []
 extraEnvFrom: []

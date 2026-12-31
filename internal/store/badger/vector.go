@@ -21,9 +21,10 @@ const prefixVec = "vec/"
 
 // HNSWConfig configures the HNSW vector index.
 type HNSWConfig struct {
-	M              int // max connections per node per layer (default: 16)
-	EfConstruction int // beam width during insert (default: 200)
-	EfSearch       int // beam width during search (default: 50)
+	M              int  // max connections per node per layer (default: 16)
+	EfConstruction int  // beam width during insert (default: 200)
+	EfSearch       int  // beam width during search (default: 50)
+	QuantizeInt8   bool // store int8 scalar quantized vectors in RAM (4x smaller)
 }
 
 func (c HNSWConfig) withDefaults() HNSWConfig {
@@ -319,11 +320,29 @@ func (v *VectorIndex) getOrCreateGraph(ns string) *hnswGraph {
 // ─── HNSW implementation ────────────────────────────────────────────────────
 
 type hnswNode struct {
-	id      uuid.UUID
-	nodeID  *uuid.UUID
-	vector  []float32
-	level   int
-	friends [][]uuid.UUID // friends[level] = neighbor IDs at that level
+	id        uuid.UUID
+	nodeID    *uuid.UUID
+	vector    []float32
+	quantized *QuantizedVector
+	level     int
+	friends   [][]uuid.UUID // friends[level] = neighbor IDs at that level
+}
+
+func (n *hnswNode) simTo(query []float32) float64 {
+	if n.quantized != nil {
+		return n.quantized.CosineWithFloat32(query)
+	}
+	return core.CosineSimilarity(query, n.vector)
+}
+
+func (n *hnswNode) floatVec() []float32 {
+	if len(n.vector) > 0 {
+		return n.vector
+	}
+	if n.quantized != nil {
+		return n.quantized.Dequantize()
+	}
+	return nil
 }
 
 type hnswGraph struct {
@@ -369,9 +388,13 @@ func (g *hnswGraph) insert(id uuid.UUID, nodeID *uuid.UUID, vector []float32, cf
 	node := &hnswNode{
 		id:      id,
 		nodeID:  nodeID,
-		vector:  vector,
 		level:   level,
 		friends: make([][]uuid.UUID, level+1),
+	}
+	if cfg.QuantizeInt8 {
+		node.quantized = QuantizeInt8(vector)
+	} else {
+		node.vector = vector
 	}
 
 	if len(g.nodes) == 0 {
@@ -403,7 +426,7 @@ func (g *hnswGraph) insert(id uuid.UUID, nodeID *uuid.UUID, vector []float32, cf
 					neighbor.friends[l] = append(neighbor.friends[l], id)
 					// prune if over capacity
 					if len(neighbor.friends[l]) > cfg.M*2 {
-						neighbor.friends[l] = g.pruneNeighbors(neighbor.friends[l], neighbor.vector, cfg.M*2, l)
+						neighbor.friends[l] = g.pruneNeighbors(neighbor.friends[l], neighbor.floatVec(), cfg.M*2, l)
 					}
 				}
 			}
@@ -479,7 +502,7 @@ func (g *hnswGraph) search(query []float32, topK, efSearch int) []searchCandidat
 		}
 		seen[cID] = true
 		if node, ok := g.nodes[cID]; ok {
-			sim := core.CosineSimilarity(query, node.vector)
+			sim := node.simTo(query)
 			results = append(results, searchCandidate{
 				id:         node.id,
 				nodeID:     node.nodeID,
@@ -500,7 +523,7 @@ func (g *hnswGraph) search(query []float32, topK, efSearch int) []searchCandidat
 func (g *hnswGraph) exactSearch(query []float32, topK int) []searchCandidate {
 	results := make([]searchCandidate, 0, len(g.nodes))
 	for _, node := range g.nodes {
-		results = append(results, searchCandidate{id: node.id, nodeID: node.nodeID, similarity: core.CosineSimilarity(query, node.vector)})
+		results = append(results, searchCandidate{id: node.id, nodeID: node.nodeID, similarity: node.simTo(query)})
 	}
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].similarity == results[j].similarity {
@@ -611,7 +634,7 @@ func (g *hnswGraph) pruneNeighbors(neighbors []uuid.UUID, origin []float32, maxN
 	var items []scored
 	for _, nID := range neighbors {
 		if n, ok := g.nodes[nID]; ok {
-			items = append(items, scored{nID, core.CosineSimilarity(origin, n.vector)})
+			items = append(items, scored{nID, n.simTo(origin)})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].sim > items[j].sim })
@@ -650,7 +673,7 @@ func (g *hnswGraph) similarity(id uuid.UUID, query []float32) float64 {
 	if !ok {
 		return -1
 	}
-	return core.CosineSimilarity(query, n.vector)
+	return n.simTo(query)
 }
 
 func removeFromSlice(s []uuid.UUID, id uuid.UUID) []uuid.UUID {

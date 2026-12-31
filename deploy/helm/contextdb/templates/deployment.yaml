@@ -47,7 +47,7 @@ spec:
             {{- with .Values.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- if or .Values.postgres.existingSecret .Values.auth.existingSecret .Values.tls.enabled .Values.extraEnv }}
+          {{- if or .Values.postgres.existingSecret .Values.postgres.readExistingSecret .Values.auth.existingSecret .Values.tls.enabled .Values.extraEnv }}
           env:
             {{- if .Values.postgres.existingSecret }}
             - name: CONTEXTDB_DSN
@@ -55,6 +55,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.postgres.existingSecret }}
                   key: {{ .Values.postgres.existingSecretKey }}
+            {{- end }}
+            {{- if .Values.postgres.readExistingSecret }}
+            - name: CONTEXTDB_READ_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.readExistingSecret }}
+                  key: {{ .Values.postgres.readExistingSecretKey }}
             {{- end }}
             {{- if .Values.auth.existingSecret }}
             - name: CONTEXTDB_AUTH_TOKENS

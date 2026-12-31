@@ -1,6 +1,7 @@
 package store
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -8,9 +9,8 @@ import (
 	"github.com/antiartificial/contextdb/internal/core"
 )
 
-// RankTextCandidates keeps lexical matching identical across storage engines.
-// An exact phrase or identifier outranks scattered word matches. Storage
-// engines may replace their candidate scan with an index without changing it.
+// RankTextCandidates ranks lexical candidates with BM25 TF-IDF scoring while
+// preserving exact-phrase and literal-identifier dominance across all storage engines.
 func RankTextCandidates(nodes []core.Node, q TextQuery) []core.ScoredNode {
 	terms := lexicalTerms(q.Text)
 	if len(terms) == 0 {
@@ -19,12 +19,20 @@ func RankTextCandidates(nodes []core.Node, q TextQuery) []core.ScoredNode {
 	identifiers := QueryIdentifiers(q.Text)
 	phrases := QuotedPhrases(q.Text)
 	phrase := strings.ToLower(strings.TrimSpace(q.Text))
-	var out []core.ScoredNode
+
+	type candidateDoc struct {
+		node        core.Node
+		body        string
+		tokens      []string
+		tf          map[string]int
+		exactBoost  bool
+	}
+	var docs []candidateDoc
+	df := make(map[string]int, len(terms))
+	totalLen := 0
+
 	for _, n := range nodes {
-		if n.Namespace != q.Namespace {
-			continue
-		}
-		if !n.IsValidAt(q.ValidAt) {
+		if n.Namespace != q.Namespace || !n.IsValidAt(q.ValidAt) {
 			continue
 		}
 		matches := true
@@ -38,10 +46,7 @@ func RankTextCandidates(nodes []core.Node, q TextQuery) []core.ScoredNode {
 			continue
 		}
 		body := strings.ToLower(core.NodeText(n))
-		if body == "" {
-			continue
-		}
-		if !MatchesIdentifiers(body, identifiers) {
+		if body == "" || !MatchesIdentifiers(body, identifiers) {
 			continue
 		}
 		phraseMatch := true
@@ -54,27 +59,90 @@ func RankTextCandidates(nodes []core.Node, q TextQuery) []core.ScoredNode {
 		if !phraseMatch {
 			continue
 		}
+
+		toks := lexicalTerms(body)
+		tf := make(map[string]int, len(toks))
+		for _, tok := range toks {
+			tf[tok]++
+		}
 		found := 0
 		for _, term := range terms {
-			if strings.Contains(body, term) {
+			if tf[term] > 0 || strings.Contains(body, term) {
 				found++
+				df[term]++
 			}
 		}
 		if found == 0 {
 			continue
 		}
-		score := float64(found) / float64(len(terms)) * 0.7
-		if strings.Contains(body, phrase) {
-			score = 1
-		}
-		// Identifier matches survive surrounding natural-language words.
-		for _, term := range identifiers {
-			if strings.Contains(body, term) {
-				score = 1
-				break
+		exact := strings.Contains(body, phrase)
+		if !exact {
+			for _, id := range identifiers {
+				if strings.Contains(body, id) {
+					exact = true
+					break
+				}
 			}
 		}
-		out = append(out, core.ScoredNode{Node: n, Score: score, SimilarityScore: score, RetrievalSource: "lexical"})
+		totalLen += len(toks)
+		docs = append(docs, candidateDoc{node: n, body: body, tokens: toks, tf: tf, exactBoost: exact})
+	}
+	if len(docs) == 0 {
+		return nil
+	}
+
+	const (
+		bm25K1 = 1.5
+		bm25B  = 0.75
+	)
+	nDocs := float64(len(docs))
+	avgDL := float64(totalLen) / nDocs
+	if avgDL < 1 {
+		avgDL = 1
+	}
+
+	rawScores := make([]float64, len(docs))
+	maxRaw := 0.0
+	for i, d := range docs {
+		dl := float64(len(d.tokens))
+		if dl < 1 {
+			dl = 1
+		}
+		score := 0.0
+		for _, term := range terms {
+			freq := float64(d.tf[term])
+			if freq == 0 && strings.Contains(d.body, term) {
+				freq = 0.5 // substring fallback match
+			}
+			if freq <= 0 {
+				continue
+			}
+			docFreq := float64(df[term])
+			idf := math.Log(1.0 + (nDocs-docFreq+0.5)/(docFreq+0.5))
+			denom := freq + bm25K1*(1.0-bm25B+bm25B*(dl/avgDL))
+			score += idf * (freq * (bm25K1 + 1.0)) / denom
+		}
+		rawScores[i] = score
+		if score > maxRaw {
+			maxRaw = score
+		}
+	}
+
+	out := make([]core.ScoredNode, 0, len(docs))
+	for i, d := range docs {
+		norm := 0.0
+		if maxRaw > 0 {
+			norm = (rawScores[i] / maxRaw) * 0.90
+		}
+		if d.exactBoost {
+			norm = 1.0
+		}
+		out = append(out, core.ScoredNode{
+			Node:            d.node,
+			Score:           norm,
+			SimilarityScore: norm,
+			RetrievalSource: "lexical",
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Score == out[j].Score {

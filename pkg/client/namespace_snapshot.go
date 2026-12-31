@@ -3,19 +3,27 @@ package client
 import (
 	"context"
 	"fmt"
+	"io"
+	"time"
+
 	"github.com/antiartificial/contextdb/internal/snapshot"
 	"github.com/google/uuid"
-	"io"
 )
 
 // ExportSnapshot writes a namespace snapshot as NDJSON.
 func (db *DB) ExportSnapshot(ctx context.Context, namespace string, w io.Writer) error {
+	return db.ExportSnapshotSince(ctx, namespace, time.Time{}, w)
+}
+
+// ExportSnapshotSince writes an incremental NDJSON snapshot containing records
+// updated at or after since (zero exports all records).
+func (db *DB) ExportSnapshotSince(ctx context.Context, namespace string, since time.Time, w io.Writer) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if db.closed {
 		return fmt.Errorf("contextdb: connection closed")
 	}
-	return snapshot.NewExporterWithVectors(db.graph, db.vecs).Export(ctx, namespace, w)
+	return snapshot.NewExporterWithVectors(db.graph, db.vecs).ExportSince(ctx, namespace, since, w)
 }
 
 // ExportSnapshotFromSeeds writes a seeded namespace snapshot as NDJSON.

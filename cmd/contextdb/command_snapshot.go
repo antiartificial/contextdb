@@ -1,15 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
-	"github.com/antiartificial/contextdb/pkg/client"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/antiartificial/contextdb/internal/snapshot"
+	"github.com/antiartificial/contextdb/pkg/client"
 )
 
 func runSnapshot(args []string) {
@@ -44,17 +47,36 @@ func runSnapshotExport(args []string) {
 	maxDepth := fs.Int("max-depth", 10, "maximum graph depth for seeded exports")
 	backupMarker := fs.String("backup-marker", "", "marker file to write after successful export")
 	manifestPath := fs.String("manifest", "", "JSON artifact manifest to write after successful export")
+	sinceRaw := fs.String("since", "", "optional RFC3339 timestamp for incremental delta export")
+	uploadURL := fs.String("upload-url", "", "optional presigned S3/GCS or HTTP PUT URL to upload the snapshot")
+	objectToken := fs.String("object-token", os.Getenv("CONTEXTDB_SNAPSHOT_OBJECT_TOKEN"), "optional bearer token for object store upload")
 	_ = fs.Parse(args)
+
+	var since time.Time
+	if strings.TrimSpace(*sinceRaw) != "" {
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(*sinceRaw))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "contextdb snapshot export: invalid --since: %v\n", err)
+			os.Exit(2)
+		}
+		since = parsed
+	}
 
 	db := openSnapshotDB()
 	defer db.Close()
 
+	var target io.Writer
+	var uploadBuf bytes.Buffer
 	out, closeOut, err := outputWriter(*outPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "contextdb snapshot export: %v\n", err)
 		os.Exit(2)
 	}
 	defer closeOut()
+	target = out
+	if strings.TrimSpace(*uploadURL) != "" {
+		target = io.MultiWriter(out, &uploadBuf)
+	}
 
 	seeds, err := parseUUIDList(*seedRaw)
 	if err != nil {
@@ -62,13 +84,19 @@ func runSnapshotExport(args []string) {
 		os.Exit(2)
 	}
 	if len(seeds) > 0 {
-		err = db.ExportSnapshotFromSeeds(context.Background(), *namespace, seeds, *maxDepth, out)
+		err = db.ExportSnapshotFromSeeds(context.Background(), *namespace, seeds, *maxDepth, target)
 	} else {
-		err = db.ExportSnapshot(context.Background(), *namespace, out)
+		err = db.ExportSnapshotSince(context.Background(), *namespace, since, target)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "contextdb snapshot export: %v\n", err)
 		os.Exit(1)
+	}
+	if strings.TrimSpace(*uploadURL) != "" {
+		if err := snapshot.UploadObject(context.Background(), *uploadURL, uploadBuf.Bytes(), snapshot.ObjectStoreOptions{BearerToken: *objectToken}); err != nil {
+			fmt.Fprintf(os.Stderr, "contextdb snapshot export upload: %v\n", err)
+			os.Exit(1)
+		}
 	}
 	exportedAt := time.Now()
 	if err := writeBackupMarker(*backupMarker, exportedAt); err != nil {
@@ -94,22 +122,36 @@ func runSnapshotImport(args []string) {
 	reportOut := fs.Bool("report", false, "print a JSON import report")
 	promotionNote := fs.String("promotion-note", "", "operator note to include in the promotion receipt")
 	promotionReport := fs.String("promotion-report", "", "JSON promotion receipt to write after successful import")
+	downloadURL := fs.String("download-url", "", "optional presigned S3/GCS or HTTP GET URL to download the snapshot")
+	objectToken := fs.String("object-token", os.Getenv("CONTEXTDB_SNAPSHOT_OBJECT_TOKEN"), "optional bearer token for object store download")
 	_ = fs.Parse(args)
 	if *dryRun && strings.TrimSpace(*promotionReport) != "" {
 		fmt.Fprintln(os.Stderr, "contextdb snapshot import: --promotion-report requires a real import, not --dry-run")
 		os.Exit(2)
 	}
 
-	in, closeIn, err := inputReader(*inPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "contextdb snapshot import: %v\n", err)
-		os.Exit(2)
+	var in io.Reader
+	if strings.TrimSpace(*downloadURL) != "" {
+		raw, err := snapshot.DownloadObject(context.Background(), *downloadURL, snapshot.ObjectStoreOptions{BearerToken: *objectToken})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "contextdb snapshot import download: %v\n", err)
+			os.Exit(1)
+		}
+		in = bytes.NewReader(raw)
+	} else {
+		r, closeIn, err := inputReader(*inPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "contextdb snapshot import: %v\n", err)
+			os.Exit(2)
+		}
+		defer closeIn()
+		in = r
 	}
-	defer closeIn()
 
 	db := openSnapshotDB()
 	defer db.Close()
 	var report client.SnapshotReport
+	var err error
 	if *dryRun {
 		report, err = db.ValidateSnapshotReport(context.Background(), *namespace, in)
 	} else {
