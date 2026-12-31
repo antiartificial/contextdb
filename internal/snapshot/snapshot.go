@@ -61,6 +61,12 @@ func NewExporterWithVectors(graph store.GraphStore, vecs store.VectorIndex) *Exp
 // Export writes all nodes (including retracted, expired, and future versions),
 // all edges, and all sources for the given namespace to w in NDJSON format.
 func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) error {
+	return e.ExportSince(ctx, namespace, time.Time{}, w)
+}
+
+// ExportSince writes an incremental NDJSON snapshot containing records updated
+// at or after since (when since is zero, all records are exported).
+func (e *Exporter) ExportSince(ctx context.Context, namespace string, since time.Time, w io.Writer) error {
 	type nodeIterator interface {
 		AllNodes(ctx context.Context, ns string) ([]core.Node, error)
 	}
@@ -103,6 +109,9 @@ func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) er
 			return fmt.Errorf("history %s: %w", n.ID, err)
 		}
 		for i, version := range versions {
+			if !since.IsZero() && version.TxTime.Before(since) {
+				continue
+			}
 			if i == len(versions)-1 && len(version.Vector) == 0 && len(exportedVecs[version.ID]) > 0 {
 				version.Vector = exportedVecs[version.ID]
 			}
@@ -122,6 +131,9 @@ func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) er
 			return fmt.Errorf("export edges: %w", err)
 		}
 		for _, edge := range edges {
+			if !since.IsZero() && edge.TxTime.Before(since) {
+				continue
+			}
 			if exportedEdges[edge.ID] {
 				continue
 			}
@@ -141,6 +153,9 @@ func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) er
 				return fmt.Errorf("edges from %s: %w", n.ID, err)
 			}
 			for _, edge := range edges {
+				if !since.IsZero() && edge.TxTime.Before(since) {
+					continue
+				}
 				if exportedEdges[edge.ID] {
 					continue
 				}
@@ -162,6 +177,9 @@ func (e *Exporter) Export(ctx context.Context, namespace string, w io.Writer) er
 			return fmt.Errorf("export sources: %w", err)
 		}
 		for _, src := range sources {
+			if !since.IsZero() && src.UpdatedAt.Before(since) {
+				continue
+			}
 			data, err := json.Marshal(src)
 			if err != nil {
 				return fmt.Errorf("marshal source %s: %w", src.ID, err)

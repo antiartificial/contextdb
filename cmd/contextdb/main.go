@@ -15,6 +15,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/buildinfo"
 	"github.com/antiartificial/contextdb/internal/compact"
 	"github.com/antiartificial/contextdb/internal/embedding"
+	"github.com/antiartificial/contextdb/internal/retrieval"
 	"github.com/antiartificial/contextdb/internal/server"
 	"github.com/antiartificial/contextdb/internal/store"
 	"github.com/antiartificial/contextdb/internal/store/postgres"
@@ -93,6 +94,16 @@ func runServe(args []string) {
 	mode := fs.String("mode", getenv("CONTEXTDB_MODE", "embedded"), "storage mode (embedded, standard, remote)")
 	dataDir := fs.String("data-dir", os.Getenv("CONTEXTDB_DATA_DIR"), "BadgerDB data directory for embedded mode")
 	dsn := fs.String("dsn", os.Getenv("CONTEXTDB_DSN"), "Postgres DSN for standard mode")
+	readDSN := fs.String("read-dsn", os.Getenv("CONTEXTDB_READ_DSN"), "optional Postgres read-replica DSN for standard mode")
+	rerankerURL := fs.String("reranker-url", os.Getenv("CONTEXTDB_RERANKER_URL"), "optional HTTP reranker endpoint URL (Cohere/Jina/Voyage/local)")
+	rerankerModel := fs.String("reranker-model", getenv("CONTEXTDB_RERANKER_MODEL", "rerank-v3.5"), "HTTP reranker model name")
+	rerankerAPIKey := fs.String("reranker-api-key", os.Getenv("CONTEXTDB_RERANKER_API_KEY"), "optional HTTP reranker bearer API key")
+	quantizeDefault, err := parseBoolEnv("CONTEXTDB_BADGER_QUANTIZE_INT8", false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "contextdb serve: %v\n", err)
+		os.Exit(2)
+	}
+	badgerQuantizeInt8 := fs.Bool("badger-quantize-int8", quantizeDefault, "enable int8 scalar quantization in BadgerDB HNSW index (4x lower RAM)")
 	remoteAddr := fs.String("addr", os.Getenv("CONTEXTDB_ADDR"), "remote gRPC address for remote mode")
 	remoteToken := fs.String("remote-token", os.Getenv("CONTEXTDB_AUTH_TOKEN"), "bearer token for remote mode")
 	grpcAddr := fs.String("grpc-addr", getenv("CONTEXTDB_GRPC_ADDR", "127.0.0.1:7700"), "gRPC listen address")
@@ -229,20 +240,37 @@ func runServe(args []string) {
 		}
 	}
 
+	var reranker retrieval.Reranker
+	if strings.TrimSpace(*rerankerURL) != "" {
+		rr, err := retrieval.NewHTTPReranker(retrieval.HTTPRerankerConfig{
+			Endpoint: *rerankerURL,
+			Model:    *rerankerModel,
+			APIKey:   *rerankerAPIKey,
+		})
+		if err != nil {
+			logger.Error("failed to configure reranker", "error", err)
+			os.Exit(2)
+		}
+		reranker = rr
+	}
+
 	opts := client.Options{
-		Mode:             client.Mode(*mode),
-		DataDir:          *dataDir,
-		DSN:              *dsn,
-		Addr:             *remoteAddr,
-		AuthToken:        *remoteToken,
-		MaxOpenConns:     *maxOpenConns,
-		PostgresHNSWDims: *pgHNSWDims,
-		DedupWrites:      *dedupWrites,
-		Embedder:         embedder,
-		EmbedModel:       *embedModel,
-		KMSProvider:      kmsProvider,
-		KMSMasterKey:     *kmsMasterKey,
-		Logger:           logger,
+		Mode:               client.Mode(*mode),
+		DataDir:            *dataDir,
+		DSN:                *dsn,
+		ReadDSN:            *readDSN,
+		Addr:               *remoteAddr,
+		AuthToken:          *remoteToken,
+		MaxOpenConns:       *maxOpenConns,
+		PostgresHNSWDims:   *pgHNSWDims,
+		BadgerQuantizeInt8: *badgerQuantizeInt8,
+		DedupWrites:        *dedupWrites,
+		Embedder:           embedder,
+		EmbedModel:         *embedModel,
+		Reranker:           reranker,
+		KMSProvider:        kmsProvider,
+		KMSMasterKey:       *kmsMasterKey,
+		Logger:             logger,
 	}
 
 	var workerCfg *compact.SupervisorConfig

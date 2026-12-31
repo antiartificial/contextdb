@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.5.0 Release**](docs/releases/v1.5.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.6.0 Release**](docs/releases/v1.6.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.5.0`. Production-ready embedded and Postgres-backed epistemic memory server with OIDC/JWKS auth, rotatable API keys, Local/Vault/AWS/GCP KMS envelope encryption with online DEK rotation, persistent Ed25519 GDPR signing keys + JWKS, declarative namespace governance policies (TTL, PII redaction, source allow/deny, ABAC tags), Admin UI v2, staged agent memory branches, tamper-evident provenance chains, scheduled Platt calibration, native MCP server (`contextdb mcp serve`), framework adapters, and SSE + gRPC belief streams.
+**Current release:** `v1.6.0`. Production-ready embedded and Postgres-backed epistemic memory server with BM25 + pluggable HTTP rerankers, Postgres read-replica routing, incremental/object-store snapshots, BadgerDB int8 quantization, OIDC/JWKS auth, rotatable API keys, Local/Vault/AWS/GCP KMS envelope encryption with DEK rotation, persistent Ed25519 GDPR JWKS, namespace governance policies, Admin UI v2, staged memory branches, tamper-evident provenance, native MCP server, and SSE + gRPC belief streams.
 
 
 ## What & Why
