@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: contextdb REST API
-  version: "1.0.0"
+  version: "1.7.0"
   description: Bitemporal epistemic graph-vector database REST API.
   license:
     name: MIT
@@ -393,6 +393,22 @@ paths:
       summary: Configure declarative namespace governance policy (requires admin)
       responses:
         "200": { description: Saved governance policy }
+  /v1/namespaces/{ns}/branches/{branchID}/endorse:
+    post:
+      summary: Record an independent agent endorsement for promoting a staged branch
+      responses:
+        "200": { description: Updated endorsement list and count }
+  /v1/namespaces/{ns}/branches/{branchID}/endorsements:
+    get:
+      summary: List distinct agent endorsements recorded for a staged branch
+      responses:
+        "200": { description: Endorsement list and count }
+  /v1/views/retrieve:
+    post:
+      summary: Retrieve ranked claims across multiple namespaces with per-layer priority weights and tenant isolation
+      responses:
+        "200": { description: Weighted virtual view retrieval results }
+        "403": { description: Cross-tenant namespace access denied }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation

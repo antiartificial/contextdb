@@ -8,12 +8,46 @@ export interface Provenance {
   captured_at?: string;
 }
 
-/** Options controlling conflict and interference gates during branch promotion. */
+/** Options controlling conflict, interference, and quorum gates during branch promotion. */
 export interface BranchPromoteOptions {
   allowConflicts?: boolean;
   allowInterference?: boolean;
+  requiredQuorum?: number;
+  queueBlockedForReview?: boolean;
   actor?: string;
   reason?: string;
+}
+
+/** Layer specification for cross-namespace virtual read views. */
+export interface ViewLayer {
+  namespace: string;
+  weight?: number;
+  mode?: string;
+}
+
+/** Request to query across multiple namespaces through a weighted virtual read view. */
+export interface ViewRetrieveRequest extends RetrieveRequest {
+  layers: ViewLayer[];
+}
+
+/** Declarative namespace governance policy. */
+export interface GovernancePolicy {
+  default_ttl_seconds?: number;
+  pii_redaction?: boolean;
+  pii_patterns?: string[];
+  allowed_sources?: string[];
+  denied_sources?: string[];
+  required_labels?: string[];
+  abac_tags?: Record<string, string>;
+}
+
+/** Dynamic API key creation request. */
+export interface CreateAPIKeyRequest {
+  tenant: string;
+  name?: string;
+  permissions?: string[];
+  ttlSeconds?: number;
+  expiresAt?: string;
 }
 
 /** Request to write a node. */

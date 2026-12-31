@@ -251,6 +251,11 @@ func (h *NamespaceHandle) ReviewQueue(ctx context.Context, req ReviewQueueReques
 		return nil, fmt.Errorf("review queue: acquisition candidates: %w", err)
 	}
 	items = append(items, acquisitionItems...)
+	branchItems, err := h.branchPromotionReviewItems(ctx, req.After)
+	if err != nil {
+		return nil, fmt.Errorf("review queue: blocked branch promotions: %w", err)
+	}
+	items = append(items, branchItems...)
 
 	nodes, err := h.db.graph.ValidAt(ctx, h.cfg.ID, now, nil)
 	if err != nil {
@@ -746,4 +751,73 @@ func reviewItemStatus(item ReviewItem) string {
 		return "open"
 	}
 	return item.Status
+}
+
+func (h *NamespaceHandle) branchPromotionReviewItems(ctx context.Context, after time.Time) ([]ReviewItem, error) {
+	events, err := h.db.log.SinceAll(ctx, h.cfg.ID, after)
+	if err != nil {
+		return nil, err
+	}
+	type blockedRecord struct {
+		reviewID          string
+		branchID          string
+		reason            string
+		interferenceCount int
+		nodeIDs           []uuid.UUID
+		txTime            time.Time
+	}
+	active := make(map[string]blockedRecord)
+	for _, ev := range events {
+		switch ev.Type {
+		case store.EventType("branch_promotion_blocked"):
+			var payload struct {
+				ReviewID          string      `json:"review_id"`
+				BranchID          string      `json:"branch_id"`
+				Reason            string      `json:"reason"`
+				InterferenceCount int         `json:"interference_count"`
+				NodeIDs           []uuid.UUID `json:"node_ids"`
+			}
+			if err := json.Unmarshal(ev.Payload, &payload); err != nil || payload.BranchID == "" {
+				continue
+			}
+			rid := payload.ReviewID
+			if rid == "" {
+				rid = "branch_promote:" + payload.BranchID
+			}
+			active[payload.BranchID] = blockedRecord{
+				reviewID:          rid,
+				branchID:          payload.BranchID,
+				reason:            payload.Reason,
+				interferenceCount: payload.InterferenceCount,
+				nodeIDs:           payload.NodeIDs,
+				txTime:            ev.TxTime,
+			}
+		case store.EventType("branch_promoted"), store.EventType("branch_discarded"):
+			var payload struct {
+				BranchID string `json:"branch_id"`
+			}
+			if err := json.Unmarshal(ev.Payload, &payload); err == nil && payload.BranchID != "" {
+				delete(active, payload.BranchID)
+			}
+		}
+	}
+	out := make([]ReviewItem, 0, len(active))
+	for _, rec := range active {
+		priority := 0.85
+		if rec.interferenceCount > 0 {
+			priority = 0.95
+		}
+		out = append(out, ReviewItem{
+			ID:        rec.reviewID,
+			Type:      "branch_promotion_blocked",
+			Priority:  priority,
+			Reason:    rec.reason,
+			NodeIDs:   rec.nodeIDs,
+			SourceID:  "branch:" + rec.branchID,
+			Action:    "review_branch_promotion",
+			CreatedAt: rec.txTime,
+			Suggested: "inspect branch diff, collect required endorsements, or resolve conflicts before promoting",
+		})
+	}
+	return out, nil
 }

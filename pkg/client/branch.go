@@ -36,35 +36,49 @@ type BranchConflict struct {
 	InterferenceHit bool      `json:"interference_blocked"`
 }
 
-// BranchDiff summarizes staged changes in a branch relative to its base namespace.
-type BranchDiff struct {
-	BaseNamespace       string           `json:"base_namespace"`
-	BranchID            string           `json:"branch_id"`
-	BranchNamespace     string           `json:"branch_namespace"`
-	StagedCount         int              `json:"staged_count"`
-	StagedNodes         []core.Node      `json:"staged_nodes"`
-	Conflicts           []BranchConflict `json:"conflicts"`
-	InterferenceBlocked []BranchConflict `json:"interference_blocked"`
+// BranchEndorsement records an independent agent's approval of a staged branch.
+type BranchEndorsement struct {
+	AgentID    string    `json:"agent_id"`
+	Note       string    `json:"note,omitempty"`
+	EndorsedAt time.Time `json:"endorsed_at"`
 }
 
-// BranchPromoteOptions controls conflict and interference gates during promotion.
+// BranchDiff summarizes staged changes in a branch relative to its base namespace.
+type BranchDiff struct {
+	BaseNamespace       string              `json:"base_namespace"`
+	BranchID            string              `json:"branch_id"`
+	BranchNamespace     string              `json:"branch_namespace"`
+	StagedCount         int                 `json:"staged_count"`
+	StagedNodes         []core.Node         `json:"staged_nodes"`
+	Conflicts           []BranchConflict    `json:"conflicts"`
+	InterferenceBlocked []BranchConflict    `json:"interference_blocked"`
+	Endorsements        []BranchEndorsement `json:"endorsements,omitempty"`
+}
+
+// BranchPromoteOptions controls conflict, interference, and quorum gates during promotion.
 type BranchPromoteOptions struct {
-	AllowConflicts    bool   `json:"allow_conflicts,omitempty"`
-	AllowInterference bool   `json:"allow_interference,omitempty"`
-	Actor             string `json:"actor,omitempty"`
-	Reason            string `json:"reason,omitempty"`
+	AllowConflicts        bool   `json:"allow_conflicts,omitempty"`
+	AllowInterference     bool   `json:"allow_interference,omitempty"`
+	RequiredQuorum        int    `json:"required_quorum,omitempty"`
+	QueueBlockedForReview bool   `json:"queue_blocked_for_review,omitempty"`
+	Actor                 string `json:"actor,omitempty"`
+	Reason                string `json:"reason,omitempty"`
 }
 
 // BranchPromotionResult reports the outcome of promoting a branch into base.
 type BranchPromotionResult struct {
-	Promoted            bool             `json:"promoted"`
-	BaseNamespace       string           `json:"base_namespace"`
-	BranchID            string           `json:"branch_id"`
-	PromotedCount       int              `json:"promoted_count"`
-	PromotedNodeIDs     []uuid.UUID      `json:"promoted_node_ids,omitempty"`
-	Conflicts           []BranchConflict `json:"conflicts,omitempty"`
-	InterferenceBlocked []BranchConflict `json:"interference_blocked,omitempty"`
-	Message             string           `json:"message,omitempty"`
+	Promoted            bool                `json:"promoted"`
+	BaseNamespace       string              `json:"base_namespace"`
+	BranchID            string              `json:"branch_id"`
+	PromotedCount       int                 `json:"promoted_count"`
+	PromotedNodeIDs     []uuid.UUID         `json:"promoted_node_ids,omitempty"`
+	Conflicts           []BranchConflict    `json:"conflicts,omitempty"`
+	InterferenceBlocked []BranchConflict    `json:"interference_blocked,omitempty"`
+	EndorsementCount    int                 `json:"endorsement_count,omitempty"`
+	RequiredQuorum      int                 `json:"required_quorum,omitempty"`
+	Endorsements        []BranchEndorsement `json:"endorsements,omitempty"`
+	ReviewItemID        string              `json:"review_item_id,omitempty"`
+	Message             string              `json:"message,omitempty"`
 }
 
 // BranchHandle is a staged overlay over a base namespace for isolated agent work.
@@ -213,6 +227,11 @@ func (b *BranchHandle) Diff(ctx context.Context) (*BranchDiff, error) {
 		return nil, fmt.Errorf("branch diff base: %w", err)
 	}
 
+	endorsements, err := b.Endorsements(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("branch diff endorsements: %w", err)
+	}
+
 	diff := &BranchDiff{
 		BaseNamespace:       b.base.cfg.ID,
 		BranchID:            b.branchID,
@@ -221,6 +240,7 @@ func (b *BranchHandle) Diff(ctx context.Context) (*BranchDiff, error) {
 		StagedNodes:         staged,
 		Conflicts:           []BranchConflict{},
 		InterferenceBlocked: []BranchConflict{},
+		Endorsements:        endorsements,
 	}
 
 	for _, bn := range staged {
@@ -330,7 +350,125 @@ func hasPolarityOpposition(a, b string) bool {
 	return false
 }
 
-// Promote atomically checks conflicts/interference and promotes all staged branch
+func (b *BranchHandle) endorsementKVKey() string {
+	return fmt.Sprintf("branch:endorsements:%s:%s", b.base.cfg.ID, b.branchID)
+}
+
+// Endorsements returns all distinct agent endorsements recorded for this branch.
+func (b *BranchHandle) Endorsements(ctx context.Context) ([]BranchEndorsement, error) {
+	if b.base.db.kv == nil {
+		return []BranchEndorsement{}, nil
+	}
+	raw, err := b.base.db.kv.Get(ctx, b.endorsementKVKey())
+	if err != nil || len(raw) == 0 {
+		return []BranchEndorsement{}, err
+	}
+	var out []BranchEndorsement
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("branch endorsements decode: %w", err)
+	}
+	if out == nil {
+		return []BranchEndorsement{}, nil
+	}
+	return out, nil
+}
+
+// Endorse records or updates an agent's approval for promoting this branch.
+// Repeated endorsements from the same agentID replace its entry without inflating quorum.
+func (b *BranchHandle) Endorse(ctx context.Context, agentID, note string) ([]BranchEndorsement, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return nil, fmt.Errorf("branch endorse: agent_id is required")
+	}
+	release, err := b.base.acquireCoordinationLease(ctx, "branch-endorse", b.branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	existing, err := b.Endorsements(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	entry := BranchEndorsement{
+		AgentID:    agentID,
+		Note:       strings.TrimSpace(note),
+		EndorsedAt: now,
+	}
+	updated := false
+	for i := range existing {
+		if existing[i].AgentID == agentID {
+			existing[i] = entry
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		existing = append(existing, entry)
+	}
+	sort.Slice(existing, func(i, j int) bool {
+		return existing[i].AgentID < existing[j].AgentID
+	})
+	if b.base.db.kv != nil {
+		raw, err := json.Marshal(existing)
+		if err != nil {
+			return nil, fmt.Errorf("branch endorse marshal: %w", err)
+		}
+		if err := b.base.db.kv.Set(ctx, b.endorsementKVKey(), raw, 0); err != nil {
+			return nil, fmt.Errorf("branch endorse persist: %w", err)
+		}
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"branch_id":         b.branchID,
+		"agent_id":          agentID,
+		"note":              entry.Note,
+		"endorsement_count": len(existing),
+	})
+	_ = store.AppendChainedEvent(ctx, b.base.db.log, store.Event{
+		ID:        uuid.New(),
+		Namespace: b.base.cfg.ID,
+		Type:      store.EventType("branch_endorsed"),
+		Payload:   payload,
+		TxTime:    now,
+	})
+	return existing, nil
+}
+
+func (b *BranchHandle) clearEndorsements(ctx context.Context) {
+	if b.base.db.kv != nil {
+		_ = b.base.db.kv.Delete(ctx, b.endorsementKVKey())
+	}
+}
+
+func (b *BranchHandle) recordBlockedPromotionReview(ctx context.Context, reason string, interferenceCount, conflictCount, endorsementCount, requiredQuorum int, staged []core.Node) string {
+	reviewID := "branch_promote:" + b.branchID
+	nodeIDs := make([]uuid.UUID, 0, len(staged))
+	for _, n := range staged {
+		nodeIDs = append(nodeIDs, n.ID)
+	}
+	now := time.Now().UTC()
+	payload, _ := json.Marshal(map[string]any{
+		"review_id":          reviewID,
+		"branch_id":          b.branchID,
+		"reason":             reason,
+		"interference_count": interferenceCount,
+		"conflict_count":     conflictCount,
+		"endorsement_count":  endorsementCount,
+		"required_quorum":    requiredQuorum,
+		"node_ids":           nodeIDs,
+	})
+	_ = store.AppendChainedEvent(ctx, b.base.db.log, store.Event{
+		ID:        uuid.New(),
+		Namespace: b.base.cfg.ID,
+		Type:      store.EventType("branch_promotion_blocked"),
+		Payload:   payload,
+		TxTime:    now,
+	})
+	return reviewID
+}
+
+// Promote atomically checks quorum, conflicts, and interference and promotes all staged branch
 // claims into the base namespace, recording a chained audit event and cleaning up the branch.
 func (b *BranchHandle) Promote(ctx context.Context, opts BranchPromoteOptions) (*BranchPromotionResult, error) {
 	release, err := b.base.acquireCoordinationLease(ctx, "branch-promote", b.branchID)
@@ -348,16 +486,33 @@ func (b *BranchHandle) Promote(ctx context.Context, opts BranchPromoteOptions) (
 		BranchID:            b.branchID,
 		Conflicts:           diff.Conflicts,
 		InterferenceBlocked: diff.InterferenceBlocked,
+		EndorsementCount:    len(diff.Endorsements),
+		RequiredQuorum:      opts.RequiredQuorum,
+		Endorsements:        diff.Endorsements,
 	}
 
+	if opts.RequiredQuorum > 0 && len(diff.Endorsements) < opts.RequiredQuorum {
+		res.Promoted = false
+		res.Message = fmt.Sprintf("promotion blocked: %d of %d required agent endorsement(s) collected", len(diff.Endorsements), opts.RequiredQuorum)
+		if opts.QueueBlockedForReview {
+			res.ReviewItemID = b.recordBlockedPromotionReview(ctx, res.Message, len(diff.InterferenceBlocked), len(diff.Conflicts), len(diff.Endorsements), opts.RequiredQuorum, diff.StagedNodes)
+		}
+		return res, nil
+	}
 	if len(diff.InterferenceBlocked) > 0 && !opts.AllowInterference {
 		res.Promoted = false
 		res.Message = fmt.Sprintf("promotion blocked by %d interference guard(s) protecting established claims", len(diff.InterferenceBlocked))
+		if opts.QueueBlockedForReview {
+			res.ReviewItemID = b.recordBlockedPromotionReview(ctx, res.Message, len(diff.InterferenceBlocked), len(diff.Conflicts), len(diff.Endorsements), opts.RequiredQuorum, diff.StagedNodes)
+		}
 		return res, nil
 	}
 	if len(diff.Conflicts) > 0 && !opts.AllowConflicts {
 		res.Promoted = false
 		res.Message = fmt.Sprintf("promotion blocked by %d unresolved conflict(s) with base namespace", len(diff.Conflicts))
+		if opts.QueueBlockedForReview {
+			res.ReviewItemID = b.recordBlockedPromotionReview(ctx, res.Message, len(diff.InterferenceBlocked), len(diff.Conflicts), len(diff.Endorsements), opts.RequiredQuorum, diff.StagedNodes)
+		}
 		return res, nil
 	}
 
@@ -400,12 +555,15 @@ func (b *BranchHandle) Promote(ctx context.Context, opts BranchPromoteOptions) (
 		_ = b.base.db.graph.RetractNode(ctx, b.overlay.cfg.ID, bn.ID, "promoted to "+b.base.cfg.ID, now)
 	}
 
+	b.clearEndorsements(ctx)
 	payload, _ := json.Marshal(map[string]any{
-		"branch_id":      b.branchID,
-		"actor":          opts.Actor,
-		"reason":         opts.Reason,
-		"promoted_count": res.PromotedCount,
-		"source_id":      "branch:" + b.branchID,
+		"branch_id":         b.branchID,
+		"actor":             opts.Actor,
+		"reason":            opts.Reason,
+		"promoted_count":    res.PromotedCount,
+		"endorsement_count": len(diff.Endorsements),
+		"required_quorum":   opts.RequiredQuorum,
+		"source_id":         "branch:" + b.branchID,
 	})
 	_ = store.AppendChainedEvent(ctx, b.base.db.log, store.Event{
 		ID:        uuid.New(),
@@ -438,6 +596,7 @@ func (b *BranchHandle) Discard(ctx context.Context, reason string) (int, error) 
 			return 0, err
 		}
 	}
+	b.clearEndorsements(ctx)
 	payload, _ := json.Marshal(map[string]any{
 		"branch_id":       b.branchID,
 		"discarded_count": len(staged),

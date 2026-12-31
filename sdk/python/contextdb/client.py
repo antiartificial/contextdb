@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+
+class _BearerTokenAuth(httpx.Auth):
+    def __init__(self, token: str = "", token_provider: Callable[[], str] | None = None) -> None:
+        self._token = token
+        self._provider = token_provider
+
+    def auth_flow(self, request: httpx.Request):
+        tok = self._provider() if self._provider is not None else self._token
+        if tok:
+            request.headers["Authorization"] = f"Bearer {tok}"
+        yield request
 
 from contextdb.types import (
     AcquisitionConnector,
@@ -68,10 +81,18 @@ def _parse_feedback(data: dict[str, Any]) -> FeedbackResult:
 class ContextDB:
     """Top-level client for a contextdb server."""
 
-    def __init__(self, base_url: str, *, timeout: float = 30.0, token: str = "") -> None:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 30.0,
+        token: str = "",
+        token_provider: Callable[[], str] | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
-        headers = {"Authorization": f"Bearer {token}"} if token else None
-        self._client = httpx.Client(base_url=self._base_url, timeout=timeout, headers=headers)
+        auth = _BearerTokenAuth(token=token, token_provider=token_provider) if (token or token_provider) else None
+        self._client = httpx.Client(base_url=self._base_url, timeout=timeout, auth=auth, transport=transport)
 
     def namespace(self, name: str, mode: str = "general") -> Namespace:
         """Return a namespace handle."""
@@ -98,6 +119,89 @@ class ContextDB:
     def backends(self) -> dict[str, Any]:
         """Get configured storage backend details."""
         resp = self._client.get("/v1/backends")
+        resp.raise_for_status()
+        return resp.json()
+
+    def create_api_key(
+        self,
+        *,
+        tenant: str,
+        name: str = "",
+        permissions: list[str] | None = None,
+        ttl_seconds: int = 0,
+        expires_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a dynamic API key for a tenant."""
+        body: dict[str, Any] = {"tenant": tenant}
+        if name:
+            body["name"] = name
+        if permissions:
+            body["permissions"] = permissions
+        if ttl_seconds > 0:
+            body["ttl_seconds"] = ttl_seconds
+        if expires_at:
+            body["expires_at"] = expires_at
+        resp = self._client.post("/v1/admin/keys", json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_api_keys(self) -> list[dict[str, Any]]:
+        """List redacted API keys visible to the authenticated tenant."""
+        resp = self._client.get("/v1/admin/keys")
+        resp.raise_for_status()
+        return resp.json().get("keys", [])
+
+    def revoke_api_key(self, key_id: str) -> dict[str, Any]:
+        """Revoke an API key by ID."""
+        resp = self._client.post(f"/v1/admin/keys/{quote(key_id, safe='')}/revoke")
+        resp.raise_for_status()
+        return resp.json()
+
+    def gdpr_public_keys(self) -> dict[str, Any]:
+        """Fetch Ed25519 JWKS public keys for verifying GDPR erasure certificates."""
+        resp = self._client.get("/v1/gdpr/public-keys")
+        resp.raise_for_status()
+        return resp.json()
+
+    def verify_gdpr_certificate(self, certificate: dict[str, Any]) -> dict[str, Any]:
+        """Verify a signed GDPR erasure certificate (returns payload on 200 or 409)."""
+        resp = self._client.post("/v1/gdpr/certificates/verify", json=certificate)
+        if resp.status_code not in (200, 409):
+            resp.raise_for_status()
+        return resp.json()
+
+    def rotate_kms_dek(self, *, tenant: str = "", namespaces: list[str] | None = None) -> dict[str, Any]:
+        """Trigger online KMS DEK rotation for a tenant."""
+        body: dict[str, Any] = {}
+        if tenant:
+            body["tenant"] = tenant
+        if namespaces:
+            body["namespaces"] = namespaces
+        resp = self._client.post("/v1/admin/kms/rotate", json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    def retrieve_view(
+        self,
+        layers: list[dict[str, Any]],
+        *,
+        text: str = "",
+        vector: list[float] | None = None,
+        top_k: int = 10,
+        labels: list[str] | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        """Query a cross-namespace virtual read view with per-layer priority weights."""
+        body: dict[str, Any] = {"layers": layers, "top_k": top_k}
+        if text:
+            body["text"] = text
+        if vector is not None:
+            body["vector"] = vector
+        if labels:
+            body["labels"] = labels
+        if max_tokens is not None and max_tokens > 0:
+            body["max_tokens"] = max_tokens
+        resp = self._client.post("/v1/views/retrieve", json=body)
         resp.raise_for_status()
         return resp.json()
 
@@ -768,12 +872,32 @@ class Namespace:
         resp.raise_for_status()
         return resp.json()
 
+    def branch_endorse(self, branch_id: str, agent_id: str, note: str = "") -> dict[str, Any]:
+        """Record an agent endorsement for a staged branch."""
+        body: dict[str, Any] = {"agent_id": agent_id, "mode": self._mode}
+        if note:
+            body["note"] = note
+        resp = self._client.post(self._ns_url(f"/branches/{quote(branch_id, safe='')}/endorse"), json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    def branch_endorsements(self, branch_id: str) -> list[dict[str, Any]]:
+        """List distinct agent endorsements recorded for a staged branch."""
+        resp = self._client.get(
+            self._ns_url(f"/branches/{quote(branch_id, safe='')}/endorsements"),
+            params={"mode": self._mode},
+        )
+        resp.raise_for_status()
+        return resp.json().get("endorsements", [])
+
     def branch_promote(
         self,
         branch_id: str,
         *,
         allow_conflicts: bool = False,
         allow_interference: bool = False,
+        required_quorum: int = 0,
+        queue_blocked_for_review: bool = False,
         actor: str = "",
         reason: str = "",
     ) -> dict[str, Any]:
@@ -783,6 +907,10 @@ class Namespace:
             body["allow_conflicts"] = True
         if allow_interference:
             body["allow_interference"] = True
+        if required_quorum > 0:
+            body["required_quorum"] = required_quorum
+        if queue_blocked_for_review:
+            body["queue_blocked_for_review"] = True
         if actor:
             body["actor"] = actor
         if reason:
@@ -821,5 +949,17 @@ class Namespace:
     def fit_calibration(self) -> dict[str, Any]:
         """Trigger an on-demand Platt calibration fit for this namespace."""
         resp = self._client.post(self._ns_url("/calibration/fit"), json={})
+        resp.raise_for_status()
+        return resp.json()
+
+    def governance_policy(self) -> dict[str, Any]:
+        """Fetch the declarative governance policy for this namespace."""
+        resp = self._client.get(self._ns_url("/policy"))
+        resp.raise_for_status()
+        return resp.json()
+
+    def set_governance_policy(self, policy: dict[str, Any]) -> dict[str, Any]:
+        """Set or update the declarative governance policy for this namespace."""
+        resp = self._client.put(self._ns_url("/policy"), json=policy)
         resp.raise_for_status()
         return resp.json()

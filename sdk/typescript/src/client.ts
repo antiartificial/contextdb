@@ -1,6 +1,10 @@
 import type {
   Provenance,
   BranchPromoteOptions,
+  ViewLayer,
+  ViewRetrieveRequest,
+  GovernancePolicy,
+  CreateAPIKeyRequest,
   WriteRequest,
   WriteResult,
   RetrieveRequest,
@@ -17,24 +21,29 @@ import type {
   ReviewWorkerRequest,
 } from './types.js';
 
+export type TokenProvider = () => string | Promise<string>;
+
 /** Top-level client for a contextdb server. */
 export class ContextDB {
   private baseUrl: string;
   private token: string;
+  private tokenProvider?: TokenProvider;
 
-  constructor(baseUrl: string, options: { token?: string } = {}) {
+  constructor(baseUrl: string, options: { token?: string; tokenProvider?: TokenProvider } = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.token = options.token ?? '';
+    this.tokenProvider = options.tokenProvider;
   }
 
   /** Return a namespace handle. */
   namespace(name: string, mode: string = 'general'): Namespace {
-    return new Namespace(this.baseUrl, name, mode, this.token);
+    return new Namespace(this.baseUrl, name, mode, this.token, this.tokenProvider);
   }
 
-  private fetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  private async fetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    if (this.token) headers.set('Authorization', `Bearer ${this.token}`);
+    const activeToken = this.tokenProvider ? await this.tokenProvider() : this.token;
+    if (activeToken) headers.set('Authorization', `Bearer ${activeToken}`);
     return globalThis.fetch(input, { ...init, headers });
   }
 
@@ -63,6 +72,94 @@ export class ContextDB {
   async backends(): Promise<Record<string, unknown>> {
     const resp = await this.fetch(`${this.baseUrl}/v1/backends`);
     if (!resp.ok) throw new Error(`backends failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Create a dynamic tenant-scoped API key. */
+  async createAPIKey(req: CreateAPIKeyRequest): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { tenant: req.tenant };
+    if (req.name) body.name = req.name;
+    if (req.permissions?.length) body.permissions = req.permissions;
+    if (req.ttlSeconds) body.ttl_seconds = req.ttlSeconds;
+    if (req.expiresAt) body.expires_at = req.expiresAt;
+    const resp = await this.fetch(`${this.baseUrl}/v1/admin/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(`createAPIKey failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** List redacted API keys visible to the authenticated tenant. */
+  async listAPIKeys(): Promise<Record<string, unknown>[]> {
+    const resp = await this.fetch(`${this.baseUrl}/v1/admin/keys`);
+    if (!resp.ok) throw new Error(`listAPIKeys failed: ${resp.status}`);
+    const data = await resp.json();
+    return data.keys ?? [];
+  }
+
+  /** Revoke an API key by ID. */
+  async revokeAPIKey(keyId: string): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(`${this.baseUrl}/v1/admin/keys/${encodeURIComponent(keyId)}/revoke`, {
+      method: 'POST',
+    });
+    if (!resp.ok) throw new Error(`revokeAPIKey failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Fetch Ed25519 JWKS public keys for verifying GDPR erasure certificates. */
+  async gdprPublicKeys(): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(`${this.baseUrl}/v1/gdpr/public-keys`);
+    if (!resp.ok) throw new Error(`gdprPublicKeys failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Verify a signed GDPR erasure certificate (returns payload on 200 or 409). */
+  async verifyGDPRCertificate(certificate: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(`${this.baseUrl}/v1/gdpr/certificates/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(certificate),
+    });
+    if (!resp.ok && resp.status !== 409) throw new Error(`verifyGDPRCertificate failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Trigger online KMS DEK rotation for a tenant. */
+  async rotateKMSDEK(opts: { tenant?: string; namespaces?: string[] } = {}): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {};
+    if (opts.tenant) body.tenant = opts.tenant;
+    if (opts.namespaces?.length) body.namespaces = opts.namespaces;
+    const resp = await this.fetch(`${this.baseUrl}/v1/admin/kms/rotate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(`rotateKMSDEK failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Retrieve ranked claims across multiple namespaces using weighted layers. */
+  async retrieveView(req: ViewRetrieveRequest): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {
+      layers: req.layers.map((l: ViewLayer) => ({
+        namespace: l.namespace,
+        ...(l.weight !== undefined ? { weight: l.weight } : {}),
+        ...(l.mode ? { mode: l.mode } : {}),
+      })),
+      top_k: req.topK ?? 10,
+    };
+    if (req.text) body.text = req.text;
+    if (req.vector) body.vector = req.vector;
+    if (req.labels) body.labels = req.labels;
+    if (req.maxTokens) body.max_tokens = req.maxTokens;
+    const resp = await this.fetch(`${this.baseUrl}/v1/views/retrieve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(`retrieveView failed: ${resp.status}`);
     return resp.json();
   }
 }
@@ -107,21 +204,24 @@ export class Namespace {
   private name: string;
   private mode: string;
   private token: string;
+  private tokenProvider?: TokenProvider;
 
-  constructor(baseUrl: string, name: string, mode: string, token = '') {
+  constructor(baseUrl: string, name: string, mode: string, token = '', tokenProvider?: TokenProvider) {
     this.baseUrl = baseUrl;
     this.name = name;
     this.mode = mode;
     this.token = token;
+    this.tokenProvider = tokenProvider;
   }
 
   private nsUrl(suffix: string): string {
     return `${this.baseUrl}/v1/namespaces/${encodeURIComponent(this.name)}${suffix}`;
   }
 
-  private fetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  private async fetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    if (this.token) headers.set('Authorization', `Bearer ${this.token}`);
+    const activeToken = this.tokenProvider ? await this.tokenProvider() : this.token;
+    if (activeToken) headers.set('Authorization', `Bearer ${activeToken}`);
     return globalThis.fetch(input, { ...init, headers });
   }
 
@@ -653,11 +753,34 @@ export class Namespace {
     return resp.json();
   }
 
+  /** Record an agent endorsement for a staged branch. */
+  async branchEndorse(branchId: string, agentId: string, note = ''): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { agent_id: agentId, mode: this.mode };
+    if (note) body.note = note;
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/endorse`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(`branchEndorse failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** List agent endorsements recorded for a staged branch. */
+  async branchEndorsements(branchId: string): Promise<Record<string, unknown>[]> {
+    const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/endorsements?mode=${encodeURIComponent(this.mode)}`));
+    if (!resp.ok) throw new Error(`branchEndorsements failed: ${resp.status}`);
+    const data = await resp.json();
+    return data.endorsements ?? [];
+  }
+
   /** Promote staged branch claims into the base namespace (returns body on 200 or 409). */
   async branchPromote(branchId: string, opts: BranchPromoteOptions = {}): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = {};
     if (opts.allowConflicts) body.allow_conflicts = true;
     if (opts.allowInterference) body.allow_interference = true;
+    if (opts.requiredQuorum) body.required_quorum = opts.requiredQuorum;
+    if (opts.queueBlockedForReview) body.queue_blocked_for_review = true;
     if (opts.actor) body.actor = opts.actor;
     if (opts.reason) body.reason = opts.reason;
     const resp = await this.fetch(this.nsUrl(`/branches/${encodeURIComponent(branchId)}/promote?mode=${encodeURIComponent(this.mode)}`), {
@@ -702,6 +825,24 @@ export class Namespace {
       body: JSON.stringify({}),
     });
     if (!resp.ok) throw new Error(`fitCalibration failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Fetch the declarative governance policy for this namespace. */
+  async governancePolicy(): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(this.nsUrl('/policy'));
+    if (!resp.ok) throw new Error(`governancePolicy failed: ${resp.status}`);
+    return resp.json();
+  }
+
+  /** Set or update the declarative governance policy for this namespace. */
+  async setGovernancePolicy(policy: GovernancePolicy): Promise<Record<string, unknown>> {
+    const resp = await this.fetch(this.nsUrl('/policy'), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(policy),
+    });
+    if (!resp.ok) throw new Error(`setGovernancePolicy failed: ${resp.status}`);
     return resp.json();
   }
 
