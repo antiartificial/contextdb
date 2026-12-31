@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/antiartificial/contextdb/internal/embedding"
 	"github.com/antiartificial/contextdb/internal/extract"
+	"github.com/antiartificial/contextdb/internal/ingest"
 	"github.com/antiartificial/contextdb/internal/namespace"
 	"github.com/antiartificial/contextdb/internal/observe"
 	"github.com/antiartificial/contextdb/internal/retrieval"
@@ -58,6 +59,10 @@ type Options struct {
 	// Reranker is an optional second-stage reranker (e.g. retrieval.HTTPReranker
 	// or retrieval.LLMReranker) applied after hybrid fusion.
 	Reranker retrieval.Reranker
+
+	// ContradictionClassifier is an optional pluggable NLI classifier (e.g.
+	// ingest.HTTPContradictionClassifier) used during write-time conflict detection.
+	ContradictionClassifier ingest.ContradictionClassifier
 
 	// BadgerQuantizeInt8 stores BadgerDB HNSW vectors as 1-byte int8 scalar
 	// quantized vectors in memory (4x smaller RAM footprint).

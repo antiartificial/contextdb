@@ -2,6 +2,7 @@ package compact
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 type ErasureRequest struct {
 	Namespace   string
 	SourceID    string    // external source ID to erase (e.g. "user:123")
+	EntityName  string    // optional canonical entity or alias name to erase across all registered aliases
 	Reason      string    // audit reason
 	EffectiveAt time.Time // when the erasure takes effect (zero = now)
 }
@@ -76,13 +78,37 @@ func (p *GDPRProcessor) ProcessErasure(ctx context.Context, req ErasureRequest) 
 		return report, fmt.Errorf("gdpr: find nodes: %w", err)
 	}
 
+	var entityTerms []string
+	if req.EntityName != "" {
+		var aliasStore core.EntityAliasStore
+		if p.kv != nil {
+			if raw, err := p.kv.Get(ctx, core.EntityAliasKVKey(req.Namespace)); err == nil && len(raw) > 0 {
+				_ = json.Unmarshal(raw, &aliasStore)
+			}
+		}
+		entityTerms = aliasStore.ExpandEntity(req.EntityName)
+	}
+
 	var targetNodes []core.Node
 	for _, n := range nodes {
-		sid, ok := n.Properties["source_id"].(string)
-		if !ok || sid != req.SourceID {
-			continue
+		matched := false
+		if req.SourceID != "" {
+			if sid, ok := n.Properties["source_id"].(string); ok && sid == req.SourceID {
+				matched = true
+			}
 		}
-		targetNodes = append(targetNodes, n)
+		if !matched && len(entityTerms) > 0 {
+			text := core.NodeText(n)
+			for _, term := range entityTerms {
+				if core.ContainsWholeTerm(text, term) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			targetNodes = append(targetNodes, n)
+		}
 	}
 
 	// Step 2: Scrub PII and retract all target nodes.

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: contextdb REST API
-  version: "1.8.0"
+  version: "1.9.0"
   description: Bitemporal epistemic graph-vector database REST API.
   license:
     name: MIT
@@ -409,6 +409,25 @@ paths:
       responses:
         "200": { description: Weighted virtual view retrieval results }
         "403": { description: Cross-tenant namespace access denied }
+  /v1/namespaces/{ns}/consolidate:
+    post:
+      summary: Run episodic-to-semantic sleep consolidation and optional archival of raw episodes
+      responses:
+        "200": { description: Consolidation report }
+  /v1/namespaces/{ns}/entities/aliases:
+    get:
+      summary: List canonical entity alias mappings for a namespace
+      responses:
+        "200": { description: Entity alias map }
+    post:
+      summary: Register canonical entity aliases for normalization and GDPR erasure expansion
+      responses:
+        "200": { description: Updated entity alias map }
+  /v1/namespaces/{ns}/ingest-document:
+    post:
+      summary: Chunk a document with byte-offset, page, and section provenance spans
+      responses:
+        "200": { description: Document chunk ingestion report }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation
