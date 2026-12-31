@@ -13,6 +13,8 @@ func (s *RESTServer) registerBranchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/namespaces/{ns}/branches/{branchID}/write", s.handleBranchWrite)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/branches/{branchID}/retrieve", s.handleBranchRetrieve)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/branches/{branchID}/diff", s.handleBranchDiff)
+	mux.HandleFunc("POST /v1/namespaces/{ns}/branches/{branchID}/endorse", s.handleBranchEndorse)
+	mux.HandleFunc("GET /v1/namespaces/{ns}/branches/{branchID}/endorsements", s.handleBranchEndorsements)
 	mux.HandleFunc("POST /v1/namespaces/{ns}/branches/{branchID}/promote", s.handleBranchPromote)
 	mux.HandleFunc("DELETE /v1/namespaces/{ns}/branches/{branchID}", s.handleBranchDiscard)
 }
@@ -154,6 +156,49 @@ func (s *RESTServer) handleBranchPromote(w http.ResponseWriter, r *http.Request)
 		status = http.StatusConflict
 	}
 	writeJSON(w, status, res)
+}
+
+func (s *RESTServer) handleBranchEndorse(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	branchID := strings.TrimSpace(r.PathValue("branchID"))
+	var req struct {
+		AgentID string `json:"agent_id"`
+		Note    string `json:"note,omitempty"`
+		Mode    string `json:"mode,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	mode := req.Mode
+	if mode == "" {
+		mode = r.URL.Query().Get("mode")
+	}
+	endorsements, err := s.db.Branch(ns, branchID, resolveMode(mode)).Endorse(r.Context(), req.AgentID, req.Note)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"branch_id":         branchID,
+		"endorsement_count": len(endorsements),
+		"endorsements":      endorsements,
+	})
+}
+
+func (s *RESTServer) handleBranchEndorsements(w http.ResponseWriter, r *http.Request) {
+	ns := scopeNamespace(r.Context(), r.PathValue("ns"))
+	branchID := strings.TrimSpace(r.PathValue("branchID"))
+	endorsements, err := s.db.Branch(ns, branchID, resolveMode(r.URL.Query().Get("mode"))).Endorsements(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"branch_id":         branchID,
+		"endorsement_count": len(endorsements),
+		"endorsements":      endorsements,
+	})
 }
 
 func (s *RESTServer) handleBranchDiscard(w http.ResponseWriter, r *http.Request) {

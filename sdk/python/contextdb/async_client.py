@@ -2,12 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+import inspect
 import json
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+
+class _AsyncBearerTokenAuth(httpx.Auth):
+    def __init__(
+        self,
+        token: str = "",
+        token_provider: Callable[[], str | Awaitable[str]] | None = None,
+    ) -> None:
+        self._token = token
+        self._provider = token_provider
+
+    async def async_auth_flow(self, request: httpx.Request):
+        tok = self._token
+        if self._provider is not None:
+            provided = self._provider()
+            tok = await provided if inspect.isawaitable(provided) else provided
+        if tok:
+            request.headers["Authorization"] = f"Bearer {tok}"
+        yield request
 
 from contextdb.client import _parse_feedback, _parse_result, _score_params_payload
 from contextdb.types import (
@@ -24,10 +44,18 @@ from contextdb.types import (
 class AsyncContextDB:
     """Async client for a contextdb server."""
 
-    def __init__(self, base_url: str, *, timeout: float = 30.0, token: str = "") -> None:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 30.0,
+        token: str = "",
+        token_provider: Callable[[], str | Awaitable[str]] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
-        headers = {"Authorization": f"Bearer {token}"} if token else None
-        self._client = httpx.AsyncClient(base_url=self._base_url, timeout=timeout, headers=headers)
+        auth = _AsyncBearerTokenAuth(token=token, token_provider=token_provider) if (token or token_provider) else None
+        self._client = httpx.AsyncClient(base_url=self._base_url, timeout=timeout, auth=auth, transport=transport)
 
     def namespace(self, name: str, mode: str = "general") -> AsyncNamespace:
         """Return an async namespace handle."""
@@ -50,6 +78,82 @@ class AsyncContextDB:
 
     async def backends(self) -> dict[str, Any]:
         resp = await self._client.get("/v1/backends")
+        resp.raise_for_status()
+        return resp.json()
+
+    async def create_api_key(
+        self,
+        *,
+        tenant: str,
+        name: str = "",
+        permissions: list[str] | None = None,
+        ttl_seconds: int = 0,
+        expires_at: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"tenant": tenant}
+        if name:
+            body["name"] = name
+        if permissions:
+            body["permissions"] = permissions
+        if ttl_seconds > 0:
+            body["ttl_seconds"] = ttl_seconds
+        if expires_at:
+            body["expires_at"] = expires_at
+        resp = await self._client.post("/v1/admin/keys", json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def list_api_keys(self) -> list[dict[str, Any]]:
+        resp = await self._client.get("/v1/admin/keys")
+        resp.raise_for_status()
+        return resp.json().get("keys", [])
+
+    async def revoke_api_key(self, key_id: str) -> dict[str, Any]:
+        resp = await self._client.post(f"/v1/admin/keys/{quote(key_id, safe='')}/revoke")
+        resp.raise_for_status()
+        return resp.json()
+
+    async def gdpr_public_keys(self) -> dict[str, Any]:
+        resp = await self._client.get("/v1/gdpr/public-keys")
+        resp.raise_for_status()
+        return resp.json()
+
+    async def verify_gdpr_certificate(self, certificate: dict[str, Any]) -> dict[str, Any]:
+        resp = await self._client.post("/v1/gdpr/certificates/verify", json=certificate)
+        if resp.status_code not in (200, 409):
+            resp.raise_for_status()
+        return resp.json()
+
+    async def rotate_kms_dek(self, *, tenant: str = "", namespaces: list[str] | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if tenant:
+            body["tenant"] = tenant
+        if namespaces:
+            body["namespaces"] = namespaces
+        resp = await self._client.post("/v1/admin/kms/rotate", json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def retrieve_view(
+        self,
+        layers: list[dict[str, Any]],
+        *,
+        text: str = "",
+        vector: list[float] | None = None,
+        top_k: int = 10,
+        labels: list[str] | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"layers": layers, "top_k": top_k}
+        if text:
+            body["text"] = text
+        if vector is not None:
+            body["vector"] = vector
+        if labels:
+            body["labels"] = labels
+        if max_tokens is not None and max_tokens > 0:
+            body["max_tokens"] = max_tokens
+        resp = await self._client.post("/v1/views/retrieve", json=body)
         resp.raise_for_status()
         return resp.json()
 
@@ -689,12 +793,30 @@ class AsyncNamespace:
         resp.raise_for_status()
         return resp.json()
 
+    async def branch_endorse(self, branch_id: str, agent_id: str, note: str = "") -> dict[str, Any]:
+        body: dict[str, Any] = {"agent_id": agent_id, "mode": self._mode}
+        if note:
+            body["note"] = note
+        resp = await self._client.post(self._ns_url(f"/branches/{quote(branch_id, safe='')}/endorse"), json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def branch_endorsements(self, branch_id: str) -> list[dict[str, Any]]:
+        resp = await self._client.get(
+            self._ns_url(f"/branches/{quote(branch_id, safe='')}/endorsements"),
+            params={"mode": self._mode},
+        )
+        resp.raise_for_status()
+        return resp.json().get("endorsements", [])
+
     async def branch_promote(
         self,
         branch_id: str,
         *,
         allow_conflicts: bool = False,
         allow_interference: bool = False,
+        required_quorum: int = 0,
+        queue_blocked_for_review: bool = False,
         actor: str = "",
         reason: str = "",
     ) -> dict[str, Any]:
@@ -703,6 +825,10 @@ class AsyncNamespace:
             body["allow_conflicts"] = True
         if allow_interference:
             body["allow_interference"] = True
+        if required_quorum > 0:
+            body["required_quorum"] = required_quorum
+        if queue_blocked_for_review:
+            body["queue_blocked_for_review"] = True
         if actor:
             body["actor"] = actor
         if reason:
@@ -737,6 +863,16 @@ class AsyncNamespace:
 
     async def fit_calibration(self) -> dict[str, Any]:
         resp = await self._client.post(self._ns_url("/calibration/fit"), json={})
+        resp.raise_for_status()
+        return resp.json()
+
+    async def governance_policy(self) -> dict[str, Any]:
+        resp = await self._client.get(self._ns_url("/policy"))
+        resp.raise_for_status()
+        return resp.json()
+
+    async def set_governance_policy(self, policy: dict[str, Any]) -> dict[str, Any]:
+        resp = await self._client.put(self._ns_url("/policy"), json=policy)
         resp.raise_for_status()
         return resp.json()
 

@@ -183,7 +183,7 @@ func requiredPermission(r *http.Request) Permission {
 	if p == "/metrics" || strings.HasPrefix(p, "/debug/") {
 		return PermAdmin
 	}
-	if p == "/graphql" || p == "/v1/gdpr/certificates/verify" {
+	if p == "/graphql" || p == "/v1/gdpr/certificates/verify" || p == "/v1/views/retrieve" {
 		return PermRead
 	}
 	if route, ok := namespaceRoute(p); ok {

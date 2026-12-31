@@ -1,4 +1,5 @@
 export { ContextDB, Namespace } from './client.js';
+export type { TokenProvider } from './client.js';
 export { createContextDBTools, ContextDBSessionMemory } from './adapters/index.js';
 export type {
   VercelAIToolDefinition,
@@ -8,6 +9,10 @@ export type {
 export type {
   Provenance,
   BranchPromoteOptions,
+  ViewLayer,
+  ViewRetrieveRequest,
+  GovernancePolicy,
+  CreateAPIKeyRequest,
   WriteRequest,
   WriteResult,
   RetrieveRequest,

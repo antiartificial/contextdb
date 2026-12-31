@@ -155,3 +155,39 @@ test('v1.3 branches, provenance, audit verification, and calibration endpoints',
   assert.equal(requests[0].body.provenance.agent_id, 'a1')
   assert.equal(requests[5].method, 'DELETE')
 })
+
+test('v1.7 enterprise parity, virtual views, quorum endorsements, and async OIDC tokenProvider', async () => {
+  let seq = 0
+  mockFetch((req) => {
+    if (req.url.endsWith('/v1/admin/keys') && req.method === 'POST') return json({ key: 'cdb_1_sec', record: { id: '1' } }, 201)
+    if (req.url.endsWith('/v1/admin/keys') && req.method === 'GET') return json({ keys: [{ id: '1' }], count: 1 })
+    if (req.url.endsWith('/v1/admin/keys/1/revoke')) return json({ revoked: true })
+    if (req.url.endsWith('/v1/gdpr/public-keys')) return json({ keys: [{ kid: 'k1' }] })
+    if (req.url.endsWith('/v1/gdpr/certificates/verify')) return json({ valid: true, certificate_id: 'c1' })
+    if (req.url.endsWith('/v1/admin/kms/rotate')) return json({ tenant: 'acme', new_key_version: 2 })
+    if (req.url.endsWith('/v1/views/retrieve')) return json({ results: [{ id: 'n1', layer_namespace: 'prod', layer_weight: 1.5 }] })
+    if (req.url.endsWith('/policy') && req.method === 'PUT') return json({ configured: true })
+    if (req.url.endsWith('/branches/rel/endorse')) return json({ endorsement_count: 2 })
+    if (req.url.includes('/branches/rel/promote')) return json({ promoted: true })
+    return json({})
+  })
+
+  const db = new ContextDB('https://api.example', { tokenProvider: async () => `oidc-tok-${++seq}` })
+  assert.equal((await db.createAPIKey({ tenant: 'acme', name: 'ci', permissions: ['read'] })).key, 'cdb_1_sec')
+  assert.equal((await db.listAPIKeys()).length, 1)
+  assert.equal((await db.revokeAPIKey('1')).revoked, true)
+  assert.equal((await db.gdprPublicKeys()).keys[0].kid, 'k1')
+  assert.equal((await db.verifyGDPRCertificate({ certificate_id: 'c1' })).valid, true)
+  assert.equal((await db.rotateKMSDEK({ tenant: 'acme', namespaces: ['prod'] })).new_key_version, 2)
+  assert.equal((await db.retrieveView({ layers: [{ namespace: 'prod', weight: 1.5 }], text: 'rollout', topK: 5 })).results[0].layer_namespace, 'prod')
+
+  const ns = db.namespace('prod')
+  assert.equal((await ns.setGovernancePolicy({ redact_pii: true })).configured, true)
+  assert.equal((await ns.branchEndorse('rel', 'agent-a', 'ok')).endorsement_count, 2)
+  assert.equal((await ns.branchPromote('rel', { requiredQuorum: 2, queueBlockedForReview: true })).promoted, true)
+
+  assert.equal(requests[0].headers.get('authorization'), 'Bearer oidc-tok-1')
+  assert.equal(requests[1].headers.get('authorization'), 'Bearer oidc-tok-2')
+  assert.equal(requests.at(-1).body.required_quorum, 2)
+  assert.equal(requests.at(-1).body.queue_blocked_for_review, true)
+})

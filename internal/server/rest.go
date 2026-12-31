@@ -91,6 +91,7 @@ func (s *RESTServer) Handler() http.Handler {
 	s.registerAcquisitionReviewRoutes(mux)
 	s.registerRecoveryRoutes(mux)
 	s.registerBranchRoutes(mux)
+	s.registerViewRoutes(mux)
 	s.registerAPIKeyRoutes(mux)
 	s.registerComplianceRoutes(mux)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/audit/verify", s.handleAuditVerify)

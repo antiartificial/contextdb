@@ -329,3 +329,56 @@ def test_v13_branches_provenance_audit_and_calibration():
     assert requests[1].url.path == "/v1/namespaces/ops/branches/exp-1/write"
     assert requests[5].method == "DELETE"
     assert requests[6].url.path == "/v1/namespaces/ops/audit/verify"
+
+
+def test_v17_enterprise_parity_and_oidc_token_provider():
+    requests: list[httpx.Request] = []
+    tokens = iter(["oidc-jwt-1", "oidc-jwt-2", "oidc-jwt-3", "oidc-jwt-4", "oidc-jwt-5", "oidc-jwt-6", "oidc-jwt-7", "oidc-jwt-8", "oidc-jwt-9", "oidc-jwt-10"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        path = request.url.path
+        if path == "/v1/admin/keys" and request.method == "POST":
+            return httpx.Response(201, json={"key": "cdb_1_secret", "record": {"id": "1"}})
+        if path == "/v1/admin/keys" and request.method == "GET":
+            return httpx.Response(200, json={"keys": [{"id": "1"}], "count": 1})
+        if path == "/v1/admin/keys/1/revoke":
+            return httpx.Response(200, json={"revoked": True})
+        if path == "/v1/gdpr/public-keys":
+            return httpx.Response(200, json={"keys": [{"kid": "k1"}]})
+        if path == "/v1/gdpr/certificates/verify":
+            return httpx.Response(200, json={"valid": True, "certificate_id": "cert-1"})
+        if path == "/v1/admin/kms/rotate":
+            return httpx.Response(200, json={"tenant": "acme", "new_key_version": 2})
+        if path == "/v1/views/retrieve":
+            return httpx.Response(200, json={"results": [{"id": "n1", "layer_namespace": "prod", "layer_weight": 1.5}]})
+        if path.endswith("/policy") and request.method == "PUT":
+            return httpx.Response(200, json={"configured": True, "policy": {"pii_redaction": True}})
+        if path.endswith("/branches/rel/endorse"):
+            return httpx.Response(200, json={"branch_id": "rel", "endorsement_count": 2})
+        if path.endswith("/branches/rel/promote"):
+            return httpx.Response(200, json={"promoted": True, "endorsement_count": 2})
+        return httpx.Response(200, json={})
+
+    with ContextDB(
+        "https://api.example",
+        token_provider=lambda: next(tokens),
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        assert client.create_api_key(tenant="acme", name="ci", permissions=["read"])["key"] == "cdb_1_secret"
+        assert len(client.list_api_keys()) == 1
+        assert client.revoke_api_key("1")["revoked"] is True
+        assert client.gdpr_public_keys()["keys"][0]["kid"] == "k1"
+        assert client.verify_gdpr_certificate({"certificate_id": "cert-1"})["valid"] is True
+        assert client.rotate_kms_dek(tenant="acme", namespaces=["prod"])["new_key_version"] == 2
+        view_res = client.retrieve_view([{"namespace": "prod", "weight": 1.5}], text="rollout", top_k=5)
+        assert view_res["results"][0]["layer_namespace"] == "prod"
+        ns = client.namespace("prod")
+        assert ns.set_governance_policy({"pii_redaction": True})["configured"] is True
+        assert ns.branch_endorse("rel", "agent-a", note="ok")["endorsement_count"] == 2
+        assert ns.branch_promote("rel", required_quorum=2, queue_blocked_for_review=True)["promoted"] is True
+
+    assert requests[0].headers["authorization"] == "Bearer oidc-jwt-1"
+    assert requests[1].headers["authorization"] == "Bearer oidc-jwt-2"
+    assert json.loads(requests[-1].content)["required_quorum"] == 2
+    assert json.loads(requests[-1].content)["queue_blocked_for_review"] is True
