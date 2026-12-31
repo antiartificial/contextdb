@@ -83,6 +83,7 @@ func NewWithTenant(db *client.DB, tenantFn func(context.Context) string) http.Ha
 	h.mux.HandleFunc("POST /admin/api/recovery/reconcile", h.handleRecoveryReconcile)
 	h.mux.HandleFunc("POST /admin/api/feedback", h.handleFeedback)
 	h.registerV2Routes()
+	h.registerV3Routes()
 
 	return h
 }
