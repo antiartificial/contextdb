@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v3.0.0 Release**](docs/releases/v3.0.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v3.0.1 Release**](docs/releases/v3.0.1.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v3.0.0`. Lean, production-ready embedded, standard Postgres, and multi-node Scaled Mode epistemic memory server with Postgres `LISTEN/NOTIFY` distributed event fan-out, declarative partitioning (migration `008`) and lag-aware read-replica routing, external HTTP vector offloading, lease-partitioned sharded workers, per-tenant resource quotas, Grafana + PrometheusRule SRE observability, `contextdb eval corpus`, MCP `2025-03-26`, `contextdb shell`, CrewAI/PydanticAI/LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, sleep consolidation, canonical entity aliases, HTTP NLI classifier, Admin UI v3, SPDX 2.3 SBOM + SLSA provenance, quorum branches, virtual views, BM25 + HTTP reranker, and OIDC/JWKS + KMS DEK rotation.
+**Current release:** `v3.0.1`. Lean, production-ready embedded, standard Postgres, and multi-node Scaled Mode epistemic memory server with Postgres `LISTEN/NOTIFY` distributed event fan-out, declarative partitioning (migration `008`) and lag-aware read-replica routing, external HTTP vector offloading, lease-partitioned sharded workers, per-tenant resource quotas, Grafana + PrometheusRule SRE observability, `contextdb eval corpus`, MCP `2025-03-26`, `contextdb shell`, CrewAI/PydanticAI/LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, sleep consolidation, canonical entity aliases, HTTP NLI classifier, Admin UI v3, SPDX 2.3 SBOM + SLSA provenance, quorum branches, virtual views, BM25 + HTTP reranker, and OIDC/JWKS + KMS DEK rotation.
 
 
 ## What & Why
@@ -56,9 +56,10 @@ graph LR
     end
 
     subgraph Server & Security
-        AUTH[Bearer RBAC + Tenant Isolation]
+        AUTH[RBAC + OIDC/JWKS + Tenant Quotas]
         GRPC[gRPC :7700]
         REST[REST + GraphQL :7701]
+        MCP[MCP 2025-03-26 stdio / HTTP]
         OBS[Observe + Admin UI :7702]
         SSRF[Outbound SSRF Guard]
     end
@@ -81,6 +82,7 @@ graph LR
     TS --> REST
     GRPC --> AUTH
     REST --> AUTH
+    MCP --> AUTH
     OBS --> AUTH
     AUTH --> EMB
     EMB --> ING
@@ -180,7 +182,7 @@ ns.LabelSource(ctx, "user:spammer", []string{"troll"})
 
 **[Reranking](docs/architecture/read-path.md)** -- Optional LLM cross-encoder reranking after fusion. Falls back gracefully on LLM failure. *Typical vector DBs: no reranking.*
 
-**[AI verification and ranking](docs/concepts/ai-verification-and-ranking.md)** -- End-to-end guide for acquisition dry-runs, provider connectors, retries, receipts, reranking, explain-rank, and dashboard debugging. *Typical vector DBs: verification orchestration is external glue.*
+**[AI verification and ranking](docs/concepts/ai-verification-and-ranking.md)** -- End-to-end guide for acquisition dry-runs, source-constrained HTTP connectors, retries, receipts, reranking, explain-rank, and dashboard debugging. *Typical vector DBs: verification orchestration is external glue.*
 
 **[Caller-supplied weights](docs/concepts/scoring.md)** -- Every query can tune the balance between similarity, confidence, recency, and utility. Or use namespace mode defaults. *Typical vector DBs: fixed ranking.*
 
@@ -240,7 +242,7 @@ diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 **[Snapshot/restore](docs/deployment/operations.md#snapshot-backup-and-restore)** -- NDJSON export and import per namespace through the Go client and `contextdb snapshot`, including dry-run restore validation. *Typical vector DBs: no portability.*
 
-**[Backup runbook](docs/deployment/backup-runbook.md)** -- Scheduled export, artifact manifest verification, restore rehearsal with promotion checklist, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, metadata publish, backup marker, and doctor verification for live deployments. *Typical vector DBs: backup confidence is usually left to external glue.*
+**[Backup runbook](docs/deployment/backup-runbook.md)** -- Scheduled NDJSON export, incremental `--since` deltas, presigned S3/GCS upload/download, checksummed manifest verification, dry-run restore preview, backup markers, and `contextdb doctor` readiness checks. *Typical vector DBs: backup confidence is usually left to external glue.*
 
 **[Doctor](docs/deployment/operations.md#doctor)** -- `contextdb doctor` checks live REST health, version, feature, migration, backup marker, optional sample write/retrieve readiness, and opt-in local store consistency. *Typical vector DBs: health endpoints rarely expose API compatibility.*
 
@@ -250,11 +252,11 @@ diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 **[Claim review queue](docs/api/rest.md#claim-review-queue)** -- Refuted, stale, low-confidence, source anomaly, and contradictory claims become ranked review tasks with durable assignment, snooze, resolution, notes, and escalation metadata. *Typical vector DBs: review queues live in a separate moderation system.*
 
-**[Knowledge acquisition planner](docs/api/rest.md#knowledge-acquisition-plan)** -- Gap reports and weak claims become prioritized research, crawl, and verification tasks; connector execution can dry-run or execute source-constrained search/crawler acquisition through custom endpoints or bundled OpenAI, xAI, and Anthropic adapters. *Typical vector DBs: acquisition planning is separate from retrieval.*
+**[Knowledge acquisition planner](docs/api/rest.md#knowledge-acquisition-plan)** -- Gap reports and weak claims become prioritized research, crawl, and verification tasks; connector execution can dry-run or execute source-constrained search/crawler HTTP connectors with operator approval queues. *Typical vector DBs: acquisition planning is separate from retrieval.*
 
-**[Admin UI](docs/api/rest.md#admin-ui)** -- Built-in dashboard on the observe port with ranking evaluation, metrics, baseline deltas, score components, source-trust timelines, contradiction paths, graph/source context, and explain-rank comparison. *Typical vector DBs: external tooling.*
+**[Admin UI](docs/api/rest.md#admin-ui)** -- Built-in Svelte 5 dashboard on the observe port with live SSE belief streams, API key management, ranking evaluation, score components, source-trust timelines, graph explorer, Pipe/CQL DSL workbench, and explain-rank comparison. *Typical vector DBs: external tooling.*
 
-**[Reliability release tooling](docs/releases/v1.0.0.md)** -- CI-backed release health artifacts, Docker-backed Postgres integration, race and durability lanes, Helm chart validation, OpenAPI and SDK parity tests, and dry-run-first source quarantine. *Typical vector DBs: release confidence is assembled outside the database project.*
+**[Reliability release tooling](docs/release-health.md)** -- CI-backed release health artifacts, Docker-backed Postgres 16 integration, race and durability lanes, Helm chart validation, OpenAPI and SDK parity tests, SPDX 2.3 SBOM + SLSA provenance attestations, and dry-run-first source quarantine. *Typical vector DBs: release confidence is assembled outside the database project.*
 
 ## Scoring function
 
@@ -268,8 +270,9 @@ All weights normalised at query time. Different namespace modes ship tuned defau
 
 | Mode | Backend | Use case |
 |:-----|:--------|:---------|
-| **Embedded** | In-memory or BadgerDB | Dev, testing, sidecars, CLIs |
-| **Standard** | Postgres + pgvector | Production single-node and multi-replica |
+| **Embedded** | In-memory or BadgerDB + HNSW | Dev, testing, sidecars, CLIs, local MCP |
+| **Standard** | Postgres + pgvector | Production single-node and shared-DB deployments |
+| **Scaled** | Multi-node Postgres + lag-aware replicas + `LISTEN/NOTIFY` + HTTP vector index | High-throughput horizontal scale with lease-partitioned sharded workers |
 | **Remote** | gRPC to contextdb server | Microservices, multi-language clients |
 
 ## Deployment
@@ -311,9 +314,9 @@ make test
 make cover-text
 
 # Benchmarks
-make bench-mteb          # MTEB retrieval quality
-make bench-adversarial   # Poisoning resistance, temporal consistency
-make bench               # Full benchmark suite with HTML report
+make bench               # Standardized LongMemEval, LoCoMo, and Contradiction-Stress suite
+make bench-sourced       # Sourced retrieval, conflict resolution, and token-budget eval
+make bench-adversarial   # Poisoning resistance and bi-temporal consistency
 ```
 
 ## Project layout
@@ -321,38 +324,42 @@ make bench               # Full benchmark suite with HTML report
 ```
 contextdb/
 ├── api/                     # OpenAPI 3.1 spec and gRPC proto definitions
-├── cmd/contextdb/           # server and CLI entrypoint (serve, doctor, snapshot, eval, worker, connectors, repair)
+├── cmd/contextdb/           # server and CLI entrypoint (serve, mcp, shell, doctor, snapshot, eval, worker, repair)
 ├── internal/
-│   ├── core/                # Node, Edge, Source, ScoreParams
-│   ├── store/               # GraphStore, VectorIndex, KVStore, EventLog
+│   ├── core/                # Node, Edge, Source, ScoreParams, EntityAliasStore, GovernancePolicy
+│   ├── store/               # GraphStore, VectorIndex, KVStore, EventLog, ReplicaLagAware, HTTPVectorIndex
 │   │   ├── memory/          # in-process backend
-│   │   ├── badger/          # BadgerDB + HNSW backend
-│   │   ├── postgres/        # Postgres + pgvector backend
+│   │   ├── badger/          # BadgerDB + HNSW (optional int8) backend
+│   │   ├── postgres/        # Postgres + pgvector + partitioned events backend
 │   │   └── remote/          # gRPC remote store client
 │   ├── embedding/           # auto-embedding (OpenAI, local, LRU cache)
-│   ├── extract/             # LLM entity/relation extraction
-│   ├── ingest/              # admission gate, conflict detection, credibility learning, crash recovery
-│   ├── compact/             # RAPTOR compaction, memory consolidation, SM-2 active recall, GDPR erasure
+│   ├── extract/             # LLM entity/relation extraction and document chunking
+│   ├── ingest/              # admission gate, semantic/NLI conflict detection, credibility learning, recovery
+│   ├── compact/             # RAPTOR compaction, sleep consolidation, SM-2 active recall, signed GDPR erasure
 │   ├── dsl/                 # query languages (pipe syntax + CQL)
-│   ├── retrieval/           # hybrid retrieval, lexical search, scoring, reranking, token budgets
-│   ├── server/              # gRPC + REST + GraphQL + RBAC + tenant isolation + HTTP metrics
+│   ├── retrieval/           # hybrid retrieval, BM25 lexical search, scoring, HTTP reranking, token budgets
+│   ├── server/              # gRPC + REST + GraphQL + RBAC/OIDC + API keys + tenant quotas + LISTEN/NOTIFY bus
+│   ├── mcp/                 # native MCP 2025-03-26 JSON-RPC server (Tools, Resources, Prompts)
+│   ├── evalcorpus/          # external JSONL benchmark runner (LongMemEval-S, LoCoMo, custom corpora)
 │   ├── outbound/            # dial-time SSRF blocker and URL allowlist enforcement
-│   ├── doctor/              # health, readiness, migration, and backup verification
-│   ├── admin/               # embedded Svelte admin dashboard UI
-│   ├── snapshot/            # lossless NDJSON export/import
+│   ├── doctor/              # health, readiness, migration, backup, and store-consistency verification
+│   ├── admin/               # embedded Svelte 5 admin dashboard UI
+│   ├── snapshot/            # lossless NDJSON export/import with incremental deltas and manifests
 │   ├── namespace/           # mode presets
-│   └── observe/             # Prometheus metrics, pprof, /healthz, /readyz
+│   └── observe/             # Prometheus metrics, OTLP tracing, pprof, /healthz, /readyz
 ├── pkg/
-│   ├── client/              # Go SDK
+│   ├── client/              # Go SDK (namespaces, branches, virtual views, governance, quotas)
 │   └── advanced/            # Embedder and Query DSL public re-exports
 ├── sdk/
-│   ├── python/              # Python SDK (sync + async)
-│   └── typescript/          # TypeScript SDK (ESM)
+│   ├── python/              # Python SDK (sync + async + LangGraph/LlamaIndex/CrewAI/PydanticAI adapters)
+│   └── typescript/          # TypeScript SDK (ESM + Vercel AI/OpenAI Agents adapters)
 ├── bench/
-│   ├── longmemeval/         # LongMemEval benchmark
-│   ├── mteb/                # MTEB retrieval quality
-│   └── adversarial/         # adversarial resistance
-├── deploy/helm/contextdb/   # Helm chart (Deployment, HPA, PDB, NetworkPolicy, ServiceMonitor)
+│   ├── suite_v18_test.go    # LongMemEval, LoCoMo, and Contradiction-Stress benchmark suite
+│   ├── v1_sourced_eval_test.go # Sourced retrieval quality invariants
+│   └── adversarial/         # poisoning resistance and bi-temporal consistency
+├── deploy/
+│   ├── grafana/             # Grafana SRE observability dashboard
+│   └── helm/contextdb/      # Helm chart (Deployment, HPA, PDB, NetworkPolicy, ServiceMonitor, PrometheusRule)
 └── docs/                    # Documentation (GitHub Pages)
 ```
 

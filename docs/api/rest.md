@@ -22,23 +22,30 @@ contextdb exposes a REST API on port **7701**.
 | `GET` | `/v1/namespaces/{ns}/sources/{sourceID}/trust` | Source credibility timeline |
 | `GET` | `/v1/namespaces/{ns}/review/queue` | Claim review queue |
 | `GET` | `/v1/namespaces/{ns}/review/escalations` | Grouped review escalation digest |
-| `POST` | `/v1/namespaces/{ns}/review/escalation-digests` | Record durable escalation digest snapshot |
-| `GET` | `/v1/namespaces/{ns}/review/escalation-digests` | List durable escalation digest snapshots |
-| `GET` | `/v1/namespaces/{ns}/review/handoffs` | Poll filtered review handoff snapshots |
-| `POST` | `/v1/namespaces/{ns}/review/handoff-webhooks/plan` | Plan signed dry-run review handoff webhook deliveries |
-| `POST` | `/v1/namespaces/{ns}/review/handoff-webhooks/deliver` | Execute opted-in review handoff webhook deliveries |
-| `GET` | `/v1/namespaces/{ns}/review/handoff-webhooks/receipts` | List review handoff webhook delivery receipts |
-| `GET` | `/v1/namespaces/{ns}/review/handoff-webhooks/retry-candidates` | List unresolved failed handoff webhook deliveries |
-| `GET` | `/v1/namespaces/{ns}/review/handoff-webhooks/retry-recommendations` | List retry pacing recommendations for failed handoff webhook deliveries |
-| `GET` | `/v1/namespaces/{ns}/review/handoff-webhooks/retry-fatigue` | Summarize unresolved retry pressure by target endpoint |
-| `POST` | `/v1/namespaces/{ns}/review/handoff-webhooks/retry` | Retry one unresolved failed handoff webhook delivery |
 | `GET` | `/v1/namespaces/{ns}/review/decisions` | Review workflow decision history |
 | `POST` | `/v1/namespaces/{ns}/review/decisions` | Record review assignment, snooze, or resolution |
 | `POST` | `/v1/namespaces/{ns}/nodes/{id}/validate` | Validate a claim |
 | `POST` | `/v1/namespaces/{ns}/nodes/{id}/refute` | Refute a claim |
 | `POST` | `/v1/namespaces/{ns}/nodes/{id}/useful` | Mark a memory useful |
 | `POST` | `/v1/namespaces/{ns}/nodes/{id}/stale` | Mark a node stale |
+| `POST` | `/v1/namespaces/{ns}/nodes/{id}/retract` | Retract a node with cascade support |
+| `POST` | `/v1/namespaces/{ns}/nodes/{id}/retract-source` | Retract one source's assertion while keeping independent corroboration |
 | `GET` | `/v1/namespaces/{ns}/feedback/events` | List feedback audit events |
+| `GET` | `/v1/namespaces/{ns}/events/stream` | Live Server-Sent Events (SSE) belief mutation stream |
+| `POST` | `/v1/namespaces/{ns}/branches/{branchID}/write` | Stage a claim on an isolated memory branch |
+| `POST` | `/v1/namespaces/{ns}/branches/{branchID}/retrieve` | Retrieve merged base and branch claims |
+| `GET` | `/v1/namespaces/{ns}/branches/{branchID}/diff` | Inspect branch staged claims, conflicts, and endorsements |
+| `POST` | `/v1/namespaces/{ns}/branches/{branchID}/endorse` | Record a deduplicated peer agent endorsement |
+| `POST` | `/v1/namespaces/{ns}/branches/{branchID}/promote` | Promote staged branch claims with quorum and conflict gates |
+| `DELETE` | `/v1/namespaces/{ns}/branches/{branchID}` | Discard staged branch claims |
+| `POST` | `/v1/views/retrieve` | Query a weighted cross-namespace virtual read view |
+| `POST` | `/v1/namespaces/{ns}/consolidate` | Run episodic-to-semantic sleep consolidation |
+| `POST` | `/v1/namespaces/{ns}/entities/aliases` | Register canonical entity aliases |
+| `GET` | `/v1/namespaces/{ns}/entities/aliases` | List canonical entity aliases |
+| `POST` | `/v1/namespaces/{ns}/ingest-document` | Chunk and ingest a document with citation spans |
+| `GET` / `PUT` | `/v1/namespaces/{ns}/policy` | Read or update namespace TTL, PII, and ABAC governance policy (admin) |
+| `GET` | `/v1/namespaces/{ns}/audit/verify` | Verify tamper-evident SHA-256 event hash chain |
+| `GET` / `POST` | `/v1/namespaces/{ns}/calibration` (`/fit`) | Inspect or fit namespace Platt confidence calibration |
 | `GET` | `/v1/namespaces/{ns}/nodes/{id}/narrative` | Explain a claim with evidence |
 | `POST` | `/v1/namespaces/{ns}/gaps` | Detect knowledge gaps |
 | `POST` | `/v1/namespaces/{ns}/acquisition/plan` | Plan research, crawl, verification, and refresh tasks |
@@ -52,6 +59,11 @@ contextdb exposes a REST API on port **7701**.
 | `GET` | `/v1/namespaces/{ns}/review/worker/runs` | List persisted review worker runs (admin) |
 | `GET` | `/v1/namespaces/{ns}/recovery/pending` | List pending cross-store write intents (admin) |
 | `POST` | `/v1/namespaces/{ns}/recovery/reconcile` | Reconcile pending write intents (admin) |
+| `GET` / `POST` | `/v1/admin/keys` (`/{id}/revoke`) | List, issue, or revoke dynamic tenant API keys (admin) |
+| `GET` / `PUT` | `/v1/admin/tenants/{id}/quota` (`/usage`) | Manage per-tenant QPS/storage quotas and inspect metered usage (admin) |
+| `POST` | `/v1/admin/kms/rotate` | Online tenant KMS DEK rotation (admin) |
+| `GET` | `/v1/gdpr/public-keys` | Ed25519 JWKS public keys for verifying GDPR erasure certificates |
+| `POST` | `/v1/gdpr/certificates/verify` | Verify a signed GDPR erasure certificate |
 | `GET` | `/v1/stats` | Runtime statistics |
 | `GET` | `/v1/backends` | Configured storage backend details |
 | `GET` | `/v1/ping` | Health check |
@@ -244,727 +256,43 @@ curl http://localhost:7701/v1/version
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "3.0.1",
   "api_version": "v1",
-  "docs_version": "1.0.0",
-  "compatibility": "v1.0.0 stable semantic versioning",
-  "latest_migration": 6,
+  "docs_version": "3.0.1",
+  "compatibility": "v3.0.1 lean core (/v1 API compatible; pre-1.0 handoff/receipt/connector scaffolding retired)",
+  "latest_migration": 8,
   "features": [
     {
-      "name": "feature-introspection",
+      "name": "go-sdk",
       "status": "stable",
-      "since": "v0.4.0",
-      "description": "REST and GraphQL version, feature, and migration discovery endpoints."
+      "since": "v0.1.0",
+      "description": "Embedded, standard Postgres, scaled, and remote Go client APIs."
     },
     {
-      "name": "doctor-sample-write",
+      "name": "scaled-mode",
       "status": "stable",
-      "since": "v0.4.1",
-      "description": "Opt-in doctor write/retrieve probe for live REST deployments."
+      "since": "v2.0.0",
+      "description": "Multi-node Scaled Mode with Postgres LISTEN/NOTIFY event fan-out, declarative partitioning, lag-aware read replicas, external HTTP vector index, and lease-partitioned workers."
     },
     {
-      "name": "doctor-store-consistency",
+      "name": "mcp-and-event-streams",
       "status": "stable",
-      "since": "v0.49.0",
-      "description": "Opt-in local doctor check samples graph nodes and reports vector rebuild candidates."
+      "since": "v1.2.0",
+      "description": "Native MCP 2025-03-26 server (Tools, Resources, Prompts), SSE /events/stream, gRPC WatchEvents, and Python/TS agent adapters."
     },
     {
-      "name": "doctor-kv-consistency",
+      "name": "tenant-quotas-and-corpus-eval",
       "status": "stable",
-      "since": "v0.54.0",
-      "description": "Opt-in doctor KV hot-key sampling reports missing cache refresh candidates."
-    },
-    {
-      "name": "doctor-kv-derived-freshness",
-      "status": "stable",
-      "since": "v0.71.0",
-      "description": "Opt-in doctor check verifies derived KV generated_at freshness with a max age."
-    },
-    {
-      "name": "doctor-published-backup-freshness",
-      "status": "stable",
-      "since": "v0.57.0",
-      "description": "Opt-in doctor check verifies published backup catalog freshness with a max age."
-    },
-    {
-      "name": "doctor-published-backup-drift",
-      "status": "stable",
-      "since": "v0.62.0",
-      "description": "Opt-in doctor check compares a local backup catalog index with published metadata."
-    },
-    {
-      "name": "vector-index-repair",
-      "status": "stable",
-      "since": "v0.50.0",
-      "description": "Dry-run-first CLI repair reindexes reviewed vector rebuild candidates from graph nodes."
-    },
-    {
-      "name": "kv-cache-refresh-repair",
-      "status": "stable",
-      "since": "v0.59.0",
-      "description": "Dry-run-first CLI repair refreshes reviewed KV hot-key cache values."
-    },
-    {
-      "name": "kv-cache-derived-recent-nodes",
-      "status": "stable",
-      "since": "v0.63.0",
-      "description": "KV cache repair can derive reviewed recent-node session context values from graph data."
-    },
-    {
-      "name": "kv-cache-derivation-recipes",
-      "status": "stable",
-      "since": "v0.67.0",
-      "description": "Docs include naming, review, and promotion recipes for derived recent-node KV values."
-    },
-    {
-      "name": "feedback-event-log",
-      "status": "stable",
-      "since": "v0.5.0",
-      "description": "Durable feedback audit events exposed through the Go SDK, REST, and GraphQL."
-    },
-    {
-      "name": "source-trust-timeline",
-      "status": "stable",
-      "since": "v0.6.0",
-      "description": "Source credibility timeline points derived from durable feedback events."
-    },
-    {
-      "name": "claim-review-queue",
-      "status": "stable",
-      "since": "v0.7.0",
-      "description": "Derived review tasks for refuted, stale, low-confidence, and contradictory claims."
-    },
-    {
-      "name": "explain-rank",
-      "status": "stable",
-      "since": "v0.8.0",
-      "description": "Compare two nodes and explain ranking differences with score component deltas."
-    },
-    {
-      "name": "knowledge-acquisition-planner",
-      "status": "stable",
-      "since": "v0.9.0",
-      "description": "Convert knowledge gaps and weak claims into prioritized source-backed acquisition tasks."
-    },
-    {
-      "name": "acquisition-execution-connectors",
-      "status": "stable",
-      "since": "v0.105.0",
-      "description": "Acquisition planner tasks can be previewed and executed through configured search or crawler connectors with source constraints."
-    },
-    {
-      "name": "acquisition-provider-connectors",
-      "status": "stable",
-      "since": "v0.106.0",
-      "description": "The connector server provides OpenAI, xAI, and Anthropic search/crawler adapters for acquisition execution."
-    },
-    {
-      "name": "acquisition-connector-retry-receipts",
-      "status": "stable",
-      "since": "v0.107.0",
-      "description": "Acquisition connector execution records append-only receipts, idempotency keys, retry classification, and retry guidance for transient failures."
-    },
-    {
-      "name": "doctor-backup-readiness",
-      "status": "stable",
-      "since": "v0.10.0",
-      "description": "Opt-in doctor check for recent backup marker evidence."
-    },
-    {
-      "name": "explain-rank-graph-evidence",
-      "status": "stable",
-      "since": "v0.11.0",
-      "description": "Support-chain evidence and compound confidence in rank explanations."
-    },
-    {
-      "name": "release-health-page",
-      "status": "stable",
-      "since": "v0.11.2",
-      "description": "Release gate summary for unit, docs, ranking, durability, API contract, and race/soak checks."
-    },
-    {
-      "name": "review-workflow-persistence",
-      "status": "stable",
-      "since": "v0.12.0",
-      "description": "Append-only review decisions for assignment, status, resolution notes, and re-check scheduling."
-    },
-    {
-      "name": "source-trust-anomaly-alerts",
-      "status": "stable",
-      "since": "v0.13.0",
-      "description": "Review queue tasks for source credibility drops, low trust thresholds, and repeated refutations."
-    },
-    {
-      "name": "review-queue-filters",
-      "status": "stable",
-      "since": "v0.15.0",
-      "description": "Review queue filters for task type, source, workflow status, and owner across Go SDK, REST, and GraphQL."
-    },
-    {
-      "name": "snapshot-backup-restore",
-      "status": "stable",
-      "since": "v0.17.0",
-      "description": "Public snapshot export/import helpers and CLI backup/restore commands with dry-run validation."
-    },
-    {
-      "name": "snapshot-restore-report",
-      "status": "stable",
-      "since": "v0.18.0",
-      "description": "Snapshot dry-run and import reports summarize processed lines, records, vectors, and namespace overrides."
-    },
-    {
-      "name": "snapshot-backup-marker",
-      "status": "stable",
-      "since": "v0.19.0",
-      "description": "Snapshot export can write a backup marker after a successful backup for doctor readiness checks."
-    },
-    {
-      "name": "snapshot-diff-preview",
-      "status": "stable",
-      "since": "v0.20.0",
-      "description": "Snapshot restore reports include new, changed, and unchanged node counts for previewing imports."
-    },
-    {
-      "name": "backup-runbook",
-      "status": "stable",
-      "since": "v0.21.0",
-      "description": "Documented backup workflow for scheduled snapshot export, restore preview, and marker checks."
-    },
-    {
-      "name": "backup-artifact-manifest",
-      "status": "stable",
-      "since": "v0.22.0",
-      "description": "Snapshot export can write a checksummed JSON sidecar with backup metadata and record counts."
-    },
-    {
-      "name": "backup-manifest-verify",
-      "status": "stable",
-      "since": "v0.23.0",
-      "description": "Snapshot verify checks a backup file against its artifact manifest checksum, size, and record counts."
-    },
-    {
-      "name": "restore-rehearsal",
-      "status": "stable",
-      "since": "v0.24.0",
-      "description": "Snapshot rehearse verifies a backup artifact and runs a dry-run restore report in one preflight command."
-    },
-    {
-      "name": "restore-promotion-checklist",
-      "status": "stable",
-      "since": "v0.25.0",
-      "description": "Snapshot rehearsal reports include promotion metadata and a recommended import command."
-    },
-    {
-      "name": "restore-promotion-receipt",
-      "status": "stable",
-      "since": "v0.26.0",
-      "description": "Snapshot import can write a JSON promotion receipt with operator note and import counts."
-    },
-    {
-      "name": "promotion-receipt-verify",
-      "status": "stable",
-      "since": "v0.27.0",
-      "description": "Snapshot receipt verification compares promotion receipts against artifact manifests."
-    },
-    {
-      "name": "backup-lifecycle-bundle",
-      "status": "stable",
-      "since": "v0.28.0",
-      "description": "Backup runbook includes a guarded lifecycle script for export, verify, rehearse, optional promote, receipt verify, and summary output."
-    },
-    {
-      "name": "lifecycle-summary-verify",
-      "status": "stable",
-      "since": "v0.29.0",
-      "description": "Snapshot lifecycle verification checks a lifecycle summary and its referenced backup, manifest, rehearsal, promotion, and receipt-check artifacts."
-    },
-    {
-      "name": "lifecycle-retention-report",
-      "status": "stable",
-      "since": "v0.30.0",
-      "description": "Snapshot lifecycle retention reports group backup bundles and mark newest artifacts to keep versus older pruneable bundles without deleting files."
-    },
-    {
-      "name": "lifecycle-delete-plan",
-      "status": "stable",
-      "since": "v0.31.0",
-      "description": "Snapshot lifecycle retention can emit a reviewed shell deletion plan for pruneable artifacts without deleting files."
-    },
-    {
-      "name": "lifecycle-manifest-index",
-      "status": "stable",
-      "since": "v0.32.0",
-      "description": "Snapshot lifecycle index writes a compact JSON catalog of backup bundles, retention decisions, artifact sizes, and hashes."
-    },
-    {
-      "name": "lifecycle-index-verify",
-      "status": "stable",
-      "since": "v0.33.0",
-      "description": "Snapshot lifecycle index verification re-checks indexed artifact existence, sizes, and hashes."
-    },
-    {
-      "name": "lifecycle-index-diff",
-      "status": "stable",
-      "since": "v0.34.0",
-      "description": "Snapshot lifecycle index diff compares backup catalogs across runs or hosts for bundle and artifact changes."
-    },
-    {
-      "name": "lifecycle-index-publish",
-      "status": "stable",
-      "since": "v0.36.0",
-      "description": "Snapshot lifecycle index publish validates and optionally sends backup catalog metadata to a configured ops endpoint without uploading backup contents."
-    },
-    {
-      "name": "lifecycle-index-publish-drift",
-      "status": "stable",
-      "since": "v0.47.0",
-      "description": "Snapshot lifecycle index publish drift compares local backup catalog metadata with the published ops payload."
-    },
-    {
-      "name": "lifecycle-index-publish-freshness",
-      "status": "stable",
-      "since": "v0.52.0",
-      "description": "Snapshot lifecycle index publish freshness checks published backup catalog generated_at against a max age."
-    },
-    {
-      "name": "ranking-eval-snapshots",
-      "status": "stable",
-      "since": "v0.48.0",
-      "description": "Ranking eval snapshots emit JSON score-drift reports for the representative corpus."
-    },
-    {
-      "name": "ranking-eval-markdown-recap",
-      "status": "stable",
-      "since": "v0.55.0",
-      "description": "CLI ranking eval can emit a compact Markdown recap for release review."
-    },
-    {
-      "name": "ranking-eval-historical-diff",
-      "status": "stable",
-      "since": "v0.56.0",
-      "description": "CLI ranking eval can compare snapshots and emit rank and score movement summaries."
-    },
-    {
-      "name": "ranking-eval-baseline-policy",
-      "status": "stable",
-      "since": "v0.61.0",
-      "description": "CLI ranking eval writes and resolves versioned baseline artifacts for release comparison."
-    },
-    {
-      "name": "ranking-eval-baseline-retention",
-      "status": "stable",
-      "since": "v0.64.0",
-      "description": "CLI ranking eval can report retained and pruneable versioned baseline artifacts."
-    },
-    {
-      "name": "ranking-eval-baseline-delete-script",
-      "status": "stable",
-      "since": "v0.68.0",
-      "description": "CLI ranking eval can emit a reviewed shell deletion plan for pruneable baseline artifacts."
-    },
-    {
-      "name": "review-escalation-rules",
-      "status": "stable",
-      "since": "v0.37.0",
-      "description": "Review queue escalation metadata flags aged assigned or snoozed items and high-priority source anomaly tasks."
-    },
-    {
-      "name": "review-escalation-digest",
-      "status": "stable",
-      "since": "v0.38.0",
-      "description": "Review escalation digests summarize escalated queue items by owner, source, item type, and escalation level."
-    },
-    {
-      "name": "review-escalation-digest-export",
-      "status": "stable",
-      "since": "v0.39.0",
-      "description": "Review escalation digest export records durable digest snapshots for review handoffs."
-    },
-    {
-      "name": "review-handoff-feed",
-      "status": "stable",
-      "since": "v0.40.0",
-      "description": "Review handoff feeds expose saved escalation digest snapshots filtered by owner and escalation level."
-    },
-    {
-      "name": "review-handoff-webhook-plan",
-      "status": "stable",
-      "since": "v0.41.0",
-      "description": "Review handoff webhook plans produce signed dry-run delivery payloads for saved escalation handoffs."
-    },
-    {
-      "name": "review-handoff-webhook-execution",
-      "status": "stable",
-      "since": "v0.42.0",
-      "description": "Review handoff webhook execution sends opt-in handoff deliveries with timeout and response capture."
-    },
-    {
-      "name": "review-handoff-delivery-receipts",
-      "status": "stable",
-      "since": "v0.43.0",
-      "description": "Review handoff delivery receipts record append-only webhook delivery audit events."
-    },
-    {
-      "name": "review-handoff-retry-candidates",
-      "status": "stable",
-      "since": "v0.44.0",
-      "description": "Review handoff retry candidates group unresolved failed webhook delivery receipts without sending retries."
-    },
-    {
-      "name": "review-handoff-retry-execution",
-      "status": "stable",
-      "since": "v0.45.0",
-      "description": "Review handoff retry execution resends unresolved failed handoff deliveries with explicit operator control."
-    },
-    {
-      "name": "review-handoff-retry-backoff",
-      "status": "stable",
-      "since": "v0.46.0",
-      "description": "Review handoff retry backoff recommendations provide read-only pacing guidance from delivery receipt history."
-    },
-    {
-      "name": "review-handoff-retry-fatigue",
-      "status": "stable",
-      "since": "v0.51.0",
-      "description": "Review handoff retry fatigue groups unresolved retry pressure by target endpoint."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-markdown",
-      "status": "stable",
-      "since": "v0.53.0",
-      "description": "Review handoff retry fatigue can be exported as Markdown incident handoff notes."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-owner-groups",
-      "status": "stable",
-      "since": "v0.58.0",
-      "description": "Retry fatigue summaries include owner and escalation breakdowns for workload handoffs."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-filters",
-      "status": "stable",
-      "since": "v0.60.0",
-      "description": "Retry fatigue summaries can be filtered by owner and escalation level."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-cookbook",
-      "status": "stable",
-      "since": "v0.65.0",
-      "description": "Docs include owner and escalation lane recipes for retry fatigue handoffs."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-presets",
-      "status": "stable",
-      "since": "v0.69.0",
-      "description": "Retry fatigue supports stable preset names for repeated owner and escalation lanes."
-    },
-    {
-      "name": "doctor-published-backup-repair-hint",
-      "status": "stable",
-      "since": "v0.66.0",
-      "description": "Published backup drift reports include a dry-run publish command hint."
-    },
-    {
-      "name": "ranking-eval-baseline-retention-cookbook",
-      "status": "stable",
-      "since": "v0.72.0",
-      "description": "Docs include keep-count and CI artifact recipes for ranking baseline retention."
-    },
-    {
-      "name": "ranking-eval-baseline-artifact-manifest",
-      "status": "stable",
-      "since": "v0.76.0",
-      "description": "CLI ranking eval retention can write a JSON artifact inventory with bytes and hashes."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-preset-discovery-docs",
-      "status": "stable",
-      "since": "v0.73.0",
-      "description": "Docs include a compact retry fatigue preset table with expanded filters and handoff audiences."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-preset-examples",
-      "status": "stable",
-      "since": "v0.77.0",
-      "description": "Retry fatigue preset metadata includes copyable REST and GraphQL filter examples."
-    },
-    {
-      "name": "published-backup-repair-guard",
-      "status": "stable",
-      "since": "v0.70.0",
-      "description": "Docs include safety checks before executing published backup catalog replacement."
-    },
-    {
-      "name": "published-backup-repair-receipt",
-      "status": "stable",
-      "since": "v0.74.0",
-      "description": "Executed lifecycle index publish writes can record a JSON repair receipt."
-    },
-    {
-      "name": "published-backup-repair-receipt-verify",
-      "status": "stable",
-      "since": "v0.78.0",
-      "description": "Lifecycle index publish receipts can be verified against the current local index payload."
-    },
-    {
-      "name": "doctor-kv-derived-repair-hint",
-      "status": "stable",
-      "since": "v0.75.0",
-      "description": "Derived KV freshness failures include a dry-run repair kv-cache command hint."
-    },
-    {
-      "name": "kv-derived-repair-execution-recipe",
-      "status": "stable",
-      "since": "v0.79.0",
-      "description": "Docs include a guarded stale derived KV refresh checklist from doctor hint to execute."
-    },
-    {
-      "name": "ranking-baseline-artifact-manifest-verify",
-      "status": "stable",
-      "since": "v0.80.0",
-      "description": "CLI verifies ranking baseline artifact manifest paths, byte sizes, and SHA-256 hashes."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-preset-docs-test",
-      "status": "stable",
-      "since": "v0.81.0",
-      "description": "Tests verify retry fatigue cookbook preset rows stay aligned with SDK metadata."
-    },
-    {
-      "name": "doctor-published-backup-receipt-verify",
-      "status": "stable",
-      "since": "v0.82.0",
-      "description": "Doctor can verify published backup repair receipts against the local lifecycle index."
-    },
-    {
-      "name": "kv-derived-refresh-receipt",
-      "status": "stable",
-      "since": "v0.83.0",
-      "description": "Executed derived KV refreshes can write receipts with value hashes and doctor confirmation commands."
-    },
-    {
-      "name": "doctor-backup-receipt-runbook-lane",
-      "status": "stable",
-      "since": "v0.95.0",
-      "description": "Published backup repair docs include a doctor receipt closure lane from freshness and drift diagnosis through verified closeout."
-    },
-    {
-      "name": "kv-derived-refresh-receipt-verify",
-      "status": "stable",
-      "since": "v0.96.0",
-      "description": "Derived KV refresh receipts can be verified against embedded reports, doctor commands, and optional reviewed value files."
-    },
-    {
-      "name": "doctor-backup-receipt-closure-artifact-bundle",
-      "status": "stable",
-      "since": "v0.98.0",
-      "description": "Published backup repair docs define stable closure artifact filenames for incident handoff bundles."
-    },
-    {
-      "name": "kv-derived-refresh-receipt-doctor-lane",
-      "status": "stable",
-      "since": "v0.99.0",
-      "description": "Doctor can verify derived KV refresh receipts and optional reviewed value files in the combined health report."
-    },
-    {
-      "name": "ranking-baseline-manifest-verify-markdown",
-      "status": "stable",
-      "since": "v0.84.0",
-      "description": "Ranking baseline manifest verification can emit Markdown release summaries."
-    },
-    {
-      "name": "ranking-baseline-manifest-failure-annotations",
-      "status": "stable",
-      "since": "v0.85.0",
-      "description": "Ranking baseline manifest verification can emit CI annotation lines for artifact failures."
-    },
-    {
-      "name": "ranking-baseline-annotation-fixture-docs",
-      "status": "stable",
-      "since": "v0.86.0",
-      "description": "Docs include a GitHub Actions recipe for ranking baseline verification JSON, Markdown, and annotation artifacts."
-    },
-    {
-      "name": "ranking-baseline-verification-bundle",
-      "status": "stable",
-      "since": "v0.87.0",
-      "description": "Ranking baseline manifest verification can write JSON, Markdown, and annotation artifacts into a stable bundle directory."
-    },
-    {
-      "name": "ranking-baseline-bundle-index-metadata",
-      "status": "stable",
-      "since": "v0.88.0",
-      "description": "Ranking baseline verification bundles include an index JSON with artifact paths, byte sizes, hashes, and status."
-    },
-    {
-      "name": "ranking-baseline-bundle-index-verify",
-      "status": "stable",
-      "since": "v0.90.0",
-      "description": "Ranking baseline verification bundle indexes can be re-verified for artifact hashes and JSON report status consistency."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-preset-schema-fixture",
-      "status": "stable",
-      "since": "v0.94.0",
-      "description": "Retry fatigue preset JSON shape is guarded by a shared schema fixture across SDK and REST tests."
-    },
-    {
-      "name": "review-handoff-retry-fatigue-preset-schema-publication",
-      "status": "stable",
-      "since": "v0.97.0",
-      "description": "Retry fatigue preset JSON schema is published with the docs site for dashboard and automation consumers."
-    },
-    {
-      "name": "published-schema-catalog",
-      "status": "stable",
-      "since": "v0.100.0",
-      "description": "Docs publish a schema catalog listing stable JSON contracts for dashboards and automation consumers."
-    },
-    {
-      "name": "published-backup-closure-bundle-manifest",
-      "status": "stable",
-      "since": "v0.101.0",
-      "description": "CLI can generate a hashed closure manifest for published backup repair evidence bundles."
-    },
-    {
-      "name": "kv-refresh-receipt-fixtures",
-      "status": "stable",
-      "since": "v0.102.0",
-      "description": "Docs publish passing and failing derived KV refresh receipt fixtures for integration and CI consumers."
-    },
-    {
-      "name": "schema-catalog-drift-annotations",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "CLI can verify the public schema catalog and emit CI annotation lines for missing or mismatched schema artifacts."
-    },
-    {
-      "name": "published-backup-closure-bundle-verify",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "Saved published backup closure manifests can be re-verified for artifact byte counts and SHA-256 hashes."
-    },
-    {
-      "name": "source-quarantine-workflow",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "The Go SDK can dry-run and execute source quarantine label plans for repeatedly refuted or low-trust sources."
-    },
-    {
-      "name": "ci-release-health-artifacts",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "CI emits machine-readable release health rows from test, build, durability, Postgres, and Docker job results."
-    },
-    {
-      "name": "durability-ci-lanes",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "CI includes race-sensitive packages, concurrent soak coverage, and Docker-backed Postgres integration smoke tests."
-    },
-    {
-      "name": "admin-observe-dashboard",
-      "status": "stable",
-      "since": "v0.88.0",
-      "description": "The observe port serves the built-in admin dashboard at /admin/."
-    },
-    {
-      "name": "admin-belief-debugger",
-      "status": "stable",
-      "since": "v0.88.0",
-      "description": "The admin dashboard includes a belief debugger API and UI for source, support, contradiction, provenance, and confidence evidence."
-    },
-    {
-      "name": "admin-debugger-search",
-      "status": "stable",
-      "since": "v0.89.0",
-      "description": "The admin debugger can search recent valid nodes by text, label, source, or ID before opening an audit."
-    },
-    {
-      "name": "admin-metrics-dashboard",
-      "status": "stable",
-      "since": "v0.91.0",
-      "description": "The admin dashboard surfaces health, ingest, retrieval, latency, and raw metrics through /admin/api/metrics."
-    },
-    {
-      "name": "admin-svelte-shell",
-      "status": "stable",
-      "since": "v0.92.0",
-      "description": "The admin dashboard is built as an embedded Svelte app while preserving the /admin/ route and debugger APIs."
-    },
-    {
-      "name": "admin-debugger-explain-rank",
-      "status": "stable",
-      "since": "v0.93.0",
-      "description": "The admin debugger can compare two nodes with explain-rank factors from the Svelte dashboard."
-    },
-    {
-      "name": "admin-ranking-eval-dashboard",
-      "status": "stable",
-      "since": "v0.103.0",
-      "description": "The admin dashboard runs the representative ranking evaluation and surfaces MRR, pass/fail, category health, query evidence, score components, and baseline deltas."
-    },
-    {
-      "name": "admin-epistemics-visualization",
-      "status": "stable",
-      "since": "v0.104.0",
-      "description": "The admin belief debugger visualizes source trust timelines, confidence history, contradiction paths, and graph/source context."
-    },
-    {
-      "name": "acquisition-execution-connectors",
-      "status": "stable",
-      "since": "v0.105.0",
-      "description": "Acquisition planner tasks can be previewed and executed through configured search or crawler connectors with source constraints."
-    },
-    {
-      "name": "acquisition-provider-connectors",
-      "status": "stable",
-      "since": "v0.106.0",
-      "description": "The connector server provides OpenAI, xAI, and Anthropic search/crawler adapters for acquisition execution."
-    },
-    {
-      "name": "acquisition-connector-retry-receipts",
-      "status": "stable",
-      "since": "v0.107.0",
-      "description": "Acquisition connector execution records append-only receipts, idempotency keys, retry classification, and retry guidance for transient failures."
-    },
-    {
-      "name": "schema-catalog-drift-annotations",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "CLI can verify the public schema catalog and emit CI annotation lines for missing or mismatched schema artifacts."
-    },
-    {
-      "name": "published-backup-closure-bundle-verify",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "Saved published backup closure manifests can be re-verified for artifact byte counts and SHA-256 hashes."
-    },
-    {
-      "name": "source-quarantine-workflow",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "The Go SDK can dry-run and execute source quarantine label plans for repeatedly refuted or low-trust sources."
-    },
-    {
-      "name": "ci-release-health-artifacts",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "CI emits machine-readable release health rows from test, build, durability, Postgres, and Docker job results."
-    },
-    {
-      "name": "durability-ci-lanes",
-      "status": "stable",
-      "since": "v0.108.0",
-      "description": "CI includes race-sensitive packages, concurrent soak coverage, and Docker-backed Postgres integration smoke tests."
+      "since": "v1.11.0",
+      "description": "KV-backed per-tenant storage/QPS quotas, Grafana + PrometheusRule SRE pack, and external JSONL corpus evaluator."
     }
   ],
   "migrations": [
     { "version": 1, "name": "initial" },
-    { "version": 2, "name": "node_fingerprints" }
+    { "version": 8, "name": "partitioned_events_and_lag_monitor" }
   ],
   "recommended_docs": "/contextdb/",
-  "release_notes_path": "/contextdb/releases/v1.0.0"
+  "release_notes_path": "/contextdb/releases/v3.0.1"
 }
 ```
 
@@ -1360,51 +688,7 @@ curl "http://localhost:7701/v1/namespaces/my-app/acquisition/retry-recommendatio
 
 Retry candidates group failed receipts by task, connector, and payload hash, then drop groups that have a later success. Recommendations add `recommended_after`, `delay_seconds`, `ready`, and `reason` fields using capped exponential backoff.
 
-### Provider Connector Server
-
-contextdb also ships first-party provider adapters that speak the same connector contract. Start them separately from the main contextdb API:
-
-```bash
-OPENAI_API_KEY=... \
-XAI_API_KEY=... \
-ANTHROPIC_API_KEY=... \
-contextdb connectors serve \
-  --addr :7780 \
-  --providers openai,xai,anthropic \
-  --allowed-domains docs.example.com,github.com
-```
-
-The server exposes:
-
-| Endpoint | Provider | Notes |
-|:---------|:---------|:------|
-| `POST /openai/search` | OpenAI | Uses the Responses API with web-search tooling |
-| `POST /xai/search` | xAI | Uses the xAI Responses-compatible API with web-search tooling |
-| `POST /anthropic/search` | Anthropic | Uses Messages with the web search tool |
-
-Then point acquisition execution at the local adapter:
-
-```json
-{
-  "budget": 2,
-  "max_results": 3,
-  "allowed_source_ids": ["openai:web"],
-  "connectors": [
-    {
-      "id": "openai-web",
-      "type": "search",
-      "endpoint": "http://localhost:7780/openai/search",
-      "allowed_source_ids": ["openai:web"],
-      "default_labels": ["acquired", "provider:openai"]
-    }
-  ]
-}
-```
-
-Provider defaults can be overridden with `CONTEXTDB_OPENAI_CONNECTOR_MODEL`, `CONTEXTDB_XAI_CONNECTOR_MODEL`, `CONTEXTDB_ANTHROPIC_CONNECTOR_MODEL`, `CONTEXTDB_OPENAI_BASE_URL`, `CONTEXTDB_XAI_BASE_URL`, and `CONTEXTDB_ANTHROPIC_BASE_URL`.
-Provider domain allow/block lists are mutually exclusive; pass only one of `--allowed-domains` or `--blocked-domains` for a connector server process.
-
-**Response:**
+**Dry-run response:**
 
 ```json
 {
@@ -1537,7 +821,7 @@ curl http://localhost:7702/healthz
 
 ## Review and recovery workflows
 
-These endpoints ship in `v1.0.0`. See the [v1.0.0 release notes](../releases/v1.0.0) and [access control](../security/access-control).
+Admin-protected review and recovery routes require an `admin` role token when authentication is enabled. See [access control](../security/access-control) and the [Releases](../releases/) index.
 
 | Method | Namespace-relative path | Behavior |
 |:--|:--|:--|

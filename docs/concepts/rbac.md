@@ -38,7 +38,7 @@ Only exact configured tokens are accepted (compared in constant time). Syntactic
 |:-----------|:-------|
 | `read` | Retrieve, Query DSL, GetNode, Walk, History, Edges, BeliefDiff, Narrative, Gaps, Consensus |
 | `write` | Write, WriteBatch, IngestText, LabelSource, AddEdge, Feedback, Review decisions, Retract |
-| `admin` | Source management, snapshots, GDPR erasure, KV, events, connectors/webhooks, metrics, pprof, Admin API |
+| `admin` | Source management, snapshots, GDPR erasure, governance policies, API keys, tenant quotas, KMS DEK rotation, acquisition candidate review, metrics, pprof, Admin API |
 
 The `admin` permission implies both `read` and `write`.
 

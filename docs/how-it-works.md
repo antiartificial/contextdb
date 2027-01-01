@@ -8,7 +8,7 @@ pageClass: contextdb-walkthrough
 
 # How ContextDB works
 
-Follow one deployment claim through three processes. Choose a step under each figure to inspect it, pause the animation, or change its speed. On a narrow screen, use each figure's Full screen control to see more detail. The figures describe capabilities shipped in ContextDB `v1.0.0`.
+Follow one deployment claim through three processes. Choose a step under each figure to inspect it, pause the animation, or change its speed. On a narrow screen, use each figure's Full screen control to see more detail. The figures describe core write, retrieval, and review workflows in ContextDB.
 
 ## 1. A claim enters
 
@@ -34,7 +34,7 @@ With opt-in fingerprint deduplication, a repeat from the same source touches the
   <figcaption>Try Find and Rank. Each path contributes candidates; ranking decides what appears first.</figcaption>
 </figure>
 
-Exact-term lexical search, reciprocal rank fusion, and token-budgeted retrieval envelopes (`RetrieveBudgeted` / `max_tokens`) are built into the v1.0.0 retrieval pipeline. [Read path details](/architecture/read-path)
+BM25 lexical search, reciprocal rank fusion, optional HTTP cross-encoder reranking, and token-budgeted retrieval envelopes (`RetrieveBudgeted` and `max_tokens`) are built into the retrieval pipeline. [Read path details](/architecture/read-path)
 
 ## 3. A disagreement becomes a decision
 
@@ -47,4 +47,4 @@ Suppose another source says “Deploys use blue-green.” A confirmed contradict
   <figcaption>Try Disagree, Signal, and Resolve. Review does not silently select a winning claim.</figcaption>
 </figure>
 
-Review workflow decisions are recorded for later inspection. The consolidation worker creates semantic summaries with links to source episodes; automatically refreshed, versioned derived summaries are tracked on the post-1.0 roadmap. [Review worker details](/concepts/review-worker)
+Review workflow decisions are recorded in an append-only SHA-256 hash-chained audit log. Sleep consolidation (`ns.Consolidate` and `POST /v1/namespaces/{ns}/consolidate`) clusters aged episodic memories into durable semantic summaries linked back to their source episodes. [Review worker details](/concepts/review-worker)

@@ -25,10 +25,18 @@ db, err := client.Open(client.Options{
     DataDir: "/var/lib/contextdb",
 })
 
-// Postgres
+// Postgres (standard mode)
 db, err := client.Open(client.Options{
     Mode: client.ModeStandard,
     DSN:  "postgres://user:pass@localhost:5432/contextdb?sslmode=disable",
+})
+
+// Multi-node Scaled Mode (Postgres + lag-aware replicas + LISTEN/NOTIFY + optional HTTP vector offload)
+db, err := client.Open(client.Options{
+    Mode:              client.ModeScaled,
+    DSN:               "postgres://user:pass@primary:5432/contextdb?sslmode=require",
+    ReadDSN:           "postgres://user:pass@replica:5432/contextdb?sslmode=require",
+    ReadReplicaMaxLag: 5 * time.Second,
 })
 
 // Remote (gRPC to contextdb server)
@@ -350,61 +358,7 @@ digest, err := ns.ReviewEscalationDigest(ctx, client.ReviewQueueRequest{
 for _, group := range digest.Groups {
     fmt.Printf("%s %s %d\n", group.Owner, group.EscalationLevel, group.Count)
 }
-saved, err := ns.RecordReviewEscalationDigest(ctx, client.ReviewQueueRequest{
-    EscalationAfter: 72 * time.Hour,
-}, "weekly review handoff")
-digests, err := ns.ReviewEscalationDigests(ctx, time.Now().Add(-7*24*time.Hour))
-handoffs, err := ns.ReviewHandoffs(ctx, client.ReviewHandoffRequest{
-    Owner: "alice",
-    EscalationLevel: "review_overdue",
-})
-deliveries, err := ns.ReviewHandoffWebhookPlan(ctx, client.ReviewHandoffWebhookRequest{
-    ReviewHandoffRequest: client.ReviewHandoffRequest{
-        Owner: "alice",
-        EscalationLevel: "review_overdue",
-    },
-    TargetURL: "https://ops.example.test/contextdb/handoffs",
-    Secret: "webhook-signing-secret",
-})
-executed, err := ns.ReviewHandoffWebhookDeliver(ctx, client.ReviewHandoffWebhookRequest{
-    ReviewHandoffRequest: client.ReviewHandoffRequest{
-        Owner: "alice",
-        EscalationLevel: "review_overdue",
-    },
-    TargetURL: "https://ops.example.test/contextdb/handoffs",
-    Secret: "webhook-signing-secret",
-    Execute: true,
-    Timeout: 5 * time.Second,
-})
-receipts, err := ns.ReviewHandoffDeliveryReceipts(ctx, time.Now().Add(-24*time.Hour))
-retryCandidates, err := ns.ReviewHandoffRetryCandidates(ctx, time.Now().Add(-24*time.Hour))
-retryRecommendations, err := ns.ReviewHandoffRetryRecommendations(ctx, time.Now().Add(-24*time.Hour), time.Time{})
-retryFatigue, err := ns.ReviewHandoffRetryFatigue(ctx, time.Now().Add(-24*time.Hour), time.Time{})
-retryFatigueMarkdown := client.ReviewHandoffRetryFatigueMarkdown(retryFatigue)
-var retry client.ReviewHandoffWebhookDelivery
-if len(retryCandidates) > 0 {
-    retry, err = ns.ReviewHandoffWebhookRetry(ctx, client.ReviewHandoffRetryRequest{
-        DigestEventID: retryCandidates[0].DigestEventID,
-        TargetURL: retryCandidates[0].TargetURL,
-        Secret: "webhook-signing-secret",
-        Execute: true,
-        Timeout: 5 * time.Second,
-    })
-}
-_ = saved
-_ = digests
-_ = handoffs
-_ = deliveries
-_ = executed
-_ = receipts
-_ = retryCandidates
-_ = retryRecommendations
-_ = retryFatigue
-_ = retryFatigueMarkdown
-_ = retry
 ```
-
-`ReviewHandoffWebhookPlan` is dry-run only. `ReviewHandoffWebhookDeliver` requires `Execute: true`, sends synchronous `POST` requests, captures status/body/error, and records append-only receipts with payload and response hashes. `ReviewHandoffRetryCandidates` groups unresolved failed receipts for operator review without sending retries. `ReviewHandoffRetryRecommendations` adds read-only backoff guidance without scheduling sends. `ReviewHandoffRetryFatigue` groups unresolved retry pressure by target endpoint, and `ReviewHandoffRetryFatigueMarkdown` renders the summary for incident handoffs. `ReviewHandoffWebhookRetry` resends one unresolved failed delivery by digest event ID and target URL, still requires `Execute: true`, and records the retry receipt.
 
 Review decisions persist workflow state without making queue generation stateful:
 
@@ -481,3 +435,12 @@ The NDJSON format contains one record per line:
 {"type":"edge","data":{...}}
 {"type":"source","data":{...}}
 ```
+
+## Staged Branches, Virtual Views, and Cognitive Methods
+
+- `ns.Branch(branchID)` / `db.Branch(baseNS, branchID, mode)`: returns a `*BranchHandle` supporting `Write`, `Retrieve`, `RetrieveBudgeted`, `Diff`, `Endorse`, `Endorsements`, `Promote`, and `Discard`.
+- `db.View(layers...)` / `db.RetrieveView(ctx, req)`: queries across multiple namespaces with per-layer priority weights and deduplication (`ViewHandle.Retrieve` and `ViewHandle.RetrieveBudgeted`).
+- `ns.Consolidate(ctx, client.SleepConsolidateRequest{...})`: clusters aged episodic claims into durable semantic summary nodes linked to their source episodes.
+- `ns.RegisterEntityAlias(ctx, canonical, aliases...)` / `ns.EntityAliases(ctx)`: maps surface aliases to canonical entity IDs during writes and GDPR entity erasure.
+- `ns.IngestDocument(ctx, client.IngestDocumentRequest{...})`: chunks multi-section documents into nodes with byte-offset, page, and section citation provenance.
+- `ns.GovernancePolicy(ctx)` / `ns.SetGovernancePolicy(ctx, policy)` / `ns.VerifyAuditChain(ctx)`: manages namespace TTL, PII scrub/reject, and ABAC governance policies and verifies the SHA-256 event hash chain.

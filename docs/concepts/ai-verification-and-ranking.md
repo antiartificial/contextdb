@@ -76,48 +76,7 @@ curl -X POST http://localhost:7701/v1/namespaces/my-app/acquisition/execute \
   }'
 ```
 
-Add `"execute": true` only after reviewing the plan. Connector responses may return an array of items or `{ "items": [...] }`. Each item can include `title`, `url`, `snippet`, `content`, `source_id`, `labels`, `confidence`, and `metadata`. Results outside the request or connector source allow-list are ignored before writes.
-
-## Provider adapters
-
-contextdb ships a separate connector adapter server for provider-backed search workflows:
-
-```bash
-OPENAI_API_KEY=... \
-XAI_API_KEY=... \
-ANTHROPIC_API_KEY=... \
-contextdb connectors serve \
-  --addr :7780 \
-  --providers openai,xai,anthropic \
-  --allowed-domains docs.example.com,github.com
-```
-
-Then point acquisition execution at one of the local adapter endpoints:
-
-| Endpoint | Provider | Use |
-|:---------|:---------|:----|
-| `POST /openai/search` | OpenAI | Responses API with web-search tooling |
-| `POST /xai/search` | xAI | Responses-compatible web-search workflow |
-| `POST /anthropic/search` | Anthropic | Messages API with web search |
-
-```json
-{
-  "budget": 2,
-  "max_results": 3,
-  "allowed_source_ids": ["openai:web"],
-  "connectors": [
-    {
-      "id": "openai-web",
-      "type": "search",
-      "endpoint": "http://localhost:7780/openai/search",
-      "allowed_source_ids": ["openai:web"],
-      "default_labels": ["acquired", "provider:openai"]
-    }
-  ]
-}
-```
-
-Provider defaults can be overridden with `CONTEXTDB_OPENAI_CONNECTOR_MODEL`, `CONTEXTDB_XAI_CONNECTOR_MODEL`, `CONTEXTDB_ANTHROPIC_CONNECTOR_MODEL`, `CONTEXTDB_OPENAI_BASE_URL`, `CONTEXTDB_XAI_BASE_URL`, and `CONTEXTDB_ANTHROPIC_BASE_URL`.
+Add `"execute": true` only after reviewing the plan. Connector responses may return an array of items or `{ "items": [...] }`. Each item can include `title`, `url`, `snippet`, `content`, `source_id`, `labels`, `confidence`, and `metadata`. Results outside the request or connector source allow-list are ignored before writes. All outbound HTTP connector calls pass through ContextDB's dial-time SSRF blocker (`internal/outbound`).
 
 ## Retries and receipts
 
@@ -157,36 +116,16 @@ score = w_sim * similarity + w_conf * confidence + w_rec * recency + w_util * ut
 
 Use query-time weights or namespace mode defaults to tune the tradeoff. For example, `belief_system` boosts confidence, while `agent_memory` gives more weight to utility and recency.
 
-## Ranking evaluation CLI
+## Ranking and corpus evaluation CLI
 
-Run the representative corpus evaluation before and after ranking changes:
+Run the representative corpus evaluation before and after ranking changes, or evaluate external JSONL datasets (`LongMemEval-S`, `LoCoMo`, or custom benchmarks):
 
 ```bash
 contextdb eval ranking --out ranking-eval.json --report
 contextdb eval ranking --markdown-out ranking-eval.md
 contextdb eval ranking --compare previous-ranking-eval.json --diff-markdown
-```
 
-For release-friendly baselines:
-
-```bash
-contextdb eval ranking --baseline-dir .contextdb/ranking-baselines
-contextdb eval ranking \
-  --compare-baseline-dir .contextdb/ranking-baselines \
-  --diff-markdown
-```
-
-To keep retained baseline artifacts auditable:
-
-```bash
-contextdb eval ranking \
-  --baseline-retention-dir .contextdb/ranking-baselines \
-  --baseline-retention-keep 5 \
-  --baseline-manifest-out ranking-baseline-manifest.json
-
-contextdb eval ranking baseline manifest verify \
-  --manifest ranking-baseline-manifest.json \
-  --bundle-dir ranking-baseline-verification
+contextdb eval corpus --dataset ./longmemeval_s.jsonl --top-k 5 --min-top1 0.80 --markdown-out eval.md
 ```
 
 ## Explain and debug

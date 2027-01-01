@@ -183,3 +183,36 @@ Set `execute: true` only after reviewing the dry-run connector calls. Execution 
 await db.ping();   // { status: "ok" }
 await db.stats();  // server statistics object
 ```
+
+## Authentication, Branches, Virtual Views, and Adapters
+
+Pass a static token or an async OIDC `tokenProvider`, query cross-namespace virtual views, stage quorum-gated memory branches, or wire Vercel AI SDK and OpenAI Agents memory adapters:
+
+```typescript
+import { ContextDB } from "contextdb";
+import { createContextDBTools, ContextDBSessionMemory } from "contextdb/adapters";
+
+const db = new ContextDB("http://localhost:7701", {
+  tokenProvider: async () => fetchOidcAccessToken(),
+});
+
+// Weighted cross-namespace virtual read view
+const view = await db.retrieveView({
+  layers: [
+    { namespace: "my-app", weight: 1.0 },
+    { namespace: "org-docs", weight: 0.8 },
+  ],
+  text: "deploy policy",
+  maxTokens: 200,
+});
+
+// Staged memory branch with quorum promotion
+const ns = db.namespace("my-app", "belief_system");
+await ns.branchWrite("exp-1", { content: "Canary stage lasts 10 minutes", sourceId: "agent:sre", confidence: 0.9 });
+await ns.branchEndorse("exp-1", "agent:reviewer", "confirmed in rollout spec");
+await ns.branchPromote("exp-1", { requiredQuorum: 1, actor: "agent:release" });
+
+// Agent framework adapters
+const tools = createContextDBTools({ client: db, namespace: "my-app" });
+const sessionMemory = new ContextDBSessionMemory({ client: db, namespace: "agent-sessions" });
+```

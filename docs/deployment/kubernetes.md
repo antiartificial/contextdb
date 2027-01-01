@@ -22,7 +22,7 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/antiartificial/contextdb
-  tag: "" # defaults to Chart.AppVersion (1.0.0)
+  tag: "" # defaults to Chart.AppVersion (3.0.1)
   pullPolicy: IfNotPresent
 
 service:
@@ -49,6 +49,10 @@ config:
   rateLimitRps: 0
   rateLimitBurst: 0
   otlpEndpoint: ""
+  scaled:
+    vectorEndpoint: ""
+    readReplicaMaxLag: "5s"
+    eventBusChannel: "contextdb_events"
   workers:
     enabled: false
     namespaces: ""
@@ -83,6 +87,35 @@ persistence:
 
 ```bash
 helm install contextdb deploy/helm/contextdb -f values-postgres.yaml
+```
+
+## Multi-node Scaled Mode
+
+For horizontal multi-pod deployments with Postgres `LISTEN/NOTIFY` distributed SSE/gRPC event fan-out, lag-aware read-replica routing, lease-partitioned background workers, and optional external HTTP vector indexing, set `config.mode: "scaled"`:
+
+```yaml
+# values-scaled.yaml
+replicaCount: 3
+
+config:
+  mode: "scaled"
+  scaled:
+    readReplicaMaxLag: "5s"
+    eventBusChannel: "contextdb_events"
+    vectorEndpoint: "" # optional external HTTPVectorIndex URL
+  workers:
+    enabled: true
+    namespaces: "prod,agents"
+
+postgres:
+  enabled: true
+  existingSecret: "contextdb-db-credentials"
+  existingSecretKey: "CONTEXTDB_DSN"
+  readExistingSecret: "contextdb-db-credentials"
+  readExistingSecretKey: "CONTEXTDB_READ_DSN"
+
+persistence:
+  enabled: false
 ```
 
 ## Autoscaling
@@ -141,6 +174,12 @@ networkPolicy:
 serviceMonitor:
   enabled: true
   interval: "30s"
+
+prometheusRule:
+  enabled: true
+  retrievalErrorRateThreshold: 0.05
+  ingestRejectionRateThreshold: 0.35
+  latencyP95MsThreshold: 250
 ```
 
 ## Exposed ports
@@ -181,7 +220,11 @@ helm lint deploy/helm/contextdb
 | `resources.requests.memory` | string | `128Mi` | Memory request |
 | `resources.limits.cpu` | string | `500m` | CPU limit |
 | `resources.limits.memory` | string | `512Mi` | Memory limit |
-| `config.mode` | string | `embedded` | Storage mode |
+| `config.mode` | string | `embedded` | Storage mode (`embedded`, `standard`, `scaled`) |
+| `config.scaled.readReplicaMaxLag` | string | `5s` | Max replica lag before primary read failover |
+| `config.scaled.vectorEndpoint` | string | `""` | External HTTP vector index URL (`scaled` mode) |
+| `config.scaled.eventBusChannel` | string | `contextdb_events` | Postgres `LISTEN/NOTIFY` channel (`scaled` mode) |
+| `prometheusRule.enabled` | bool | `false` | Enable Prometheus Operator SLO alert rules |
 | `config.dataDir` | string | `/data` | BadgerDB directory |
 | `config.logLevel` | string | `info` | Log level |
 | `persistence.enabled` | bool | `true` | Enable PVC |

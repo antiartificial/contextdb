@@ -116,9 +116,7 @@ CONTEXTDB_DATA_DIR=/var/lib/contextdb \
   contextdb snapshot import \
     --namespace my-app \
     --in my-app.contextdb.ndjson \
-    --report \
-    --promotion-note "promoted after rehearsal" \
-    --promotion-report my-app.contextdb.promotion.json
+    --report
 ```
 
 The report includes processed line, node, edge, source, vector, namespace override, and node diff counts (`new_nodes`, `changed_nodes`, `unchanged_nodes`). Imports override the snapshot record namespace with the `--namespace` value, so the same backup can be restored into a preview namespace before replacing production data.
@@ -136,31 +134,14 @@ contextdb snapshot verify \
 
 The verify command recomputes the backup byte size, SHA-256 checksum, and node/edge/source record counts. It exits non-zero when the artifact does not match the manifest.
 
-Rehearse a restore when you want artifact verification and dry-run import counts in one report:
+For incremental exports since an RFC3339 timestamp or direct presigned object-store transfers, pass `--since`, `--upload-url`, or `--download-url`:
 
 ```bash
-contextdb snapshot rehearse \
-  --manifest my-app.contextdb.manifest.json \
-  --in my-app.contextdb.ndjson \
-  --namespace my-app-restore-preview \
-  --report
+contextdb snapshot export \
+  --namespace my-app \
+  --since 2027-01-01T00:00:00Z \
+  --out my-app-delta.ndjson \
+  --upload-url "https://s3.example.com/backups/my-app-delta.ndjson?X-Amz-Signature=..."
 ```
 
-The rehearsal report includes the verification result plus the same dry-run restore counts returned by `contextdb snapshot import --dry-run --report`. It also records `rehearsed_at`, `target_namespace`, and a shell-quoted `recommended_import_command` for the promotion step.
-
-For real imports, `--promotion-report` writes a JSON receipt only after the import succeeds. The receipt includes `promoted_at`, `namespace`, `backup_file`, `contextdb_version`, the optional `promotion_note`, and the full import report.
-
-Verify a promotion receipt against the original manifest:
-
-```bash
-contextdb snapshot receipt verify \
-  --promotion-report my-app.contextdb.promotion.json \
-  --manifest my-app.contextdb.manifest.json \
-  --report
-```
-
-Receipt verification compares schema versions, backup identity, import namespace consistency, and node/edge/source record counts.
-
-For a complete scheduled workflow that pairs export, restore preview, marker checks, and launchd/systemd timers, see the [Backup Runbook](backup-runbook).
-
-Future doctor slices should add deeper store/index consistency checks.
+For a complete scheduled workflow that pairs export, manifest verification, dry-run restore preview, marker checks, and `launchd` or `systemd` timers, see the [Backup Runbook](backup-runbook).

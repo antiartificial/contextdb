@@ -4,9 +4,9 @@ title: Playground
 
 # Playground
 
-The hosted kitchen-sink playground is the separate [`antiartificial/context-kitchen-sink`](https://github.com/antiartificial/context-kitchen-sink) app. It is the interactive web playground for multi-source credibility, contradiction workflows, agent memory, auditor epistemics, Query DSL exploration, and live system checks.
+The hosted kitchen-sink playground is the separate [`antiartificial/context-kitchen-sink`](https://github.com/antiartificial/context-kitchen-sink) app. It provides an interactive web workspace for multi-source credibility, contradiction workflows, agent memory, auditor epistemics, Query DSL exploration, staged branches, virtual views, sleep consolidation, canonical entity aliases, document chunking, and live system checks.
 
-This page is the companion CLI checklist for trying the same `v1.0.0` ContextDB features against a local server.
+This page is the companion CLI checklist for exercising the same ContextDB `v3.0.1` capabilities against a local server.
 
 ## Start a local server
 
@@ -140,19 +140,69 @@ curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/acquisition/execute 
   }'
 ```
 
-Add `"execute": true` only after reviewing the dry-run payload. Staged candidates stay outside the graph until approved in the **Operations** tab or via `POST /acquisition/review/candidates/{id}/approve`.
+Add `"execute": true` only after reviewing the dry-run payload. Staged candidates stay outside the graph until approved in the **Operations** tab or via `POST /v1/namespaces/{ns}/acquisition/review/candidates/{id}/approve`.
 
-## Provider-backed connector server
+## Staged branches, virtual views, and cognitive workflows
+
+Stage a speculative claim on a branch, collect a peer endorsement, and promote it with quorum enforcement:
 
 ```bash
-OPENAI_API_KEY=... \
-XAI_API_KEY=... \
-ANTHROPIC_API_KEY=... \
-CONTEXTDB_CONNECTOR_AUTH_TOKEN=connector-secret \
-contextdb connectors serve \
-  --addr 127.0.0.1:7780 \
-  --providers openai,xai,anthropic \
-  --allowed-domains docs.example.com,github.com
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/branches/exp-rollout/write \
+  -H "Content-Type: application/json" \
+  -d '{"content": "Blue-green cutover completes within 30 seconds.", "source_id": "agent:sre", "confidence": 0.9}'
+
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/branches/exp-rollout/endorse \
+  -H "Content-Type: application/json" \
+  -d '{"agent_id": "agent:verifier", "note": "verified in staging logs"}'
+
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/branches/exp-rollout/promote \
+  -H "Content-Type: application/json" \
+  -d '{"required_quorum": 1, "actor": "agent:release"}'
+```
+
+Query across multiple namespaces with per-layer priority weights:
+
+```bash
+curl -X POST http://127.0.0.1:7701/v1/views/retrieve \
+  -H "Content-Type: application/json" \
+  -d '{
+    "layers": [
+      {"namespace": "playground", "weight": 1.0},
+      {"namespace": "org-policies", "weight": 0.8}
+    ],
+    "text": "cutover window",
+    "top_k": 5,
+    "max_tokens": 160
+  }'
+```
+
+Register canonical entity aliases, ingest a structured document with citation spans, and run sleep consolidation:
+
+```bash
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/entities/aliases \
+  -H "Content-Type: application/json" \
+  -d '{"canonical": "entity:alice-vance", "aliases": ["Dr. A. Vance", "alice@vance.med"]}'
+
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/ingest-document \
+  -H "Content-Type: application/json" \
+  -d '{
+    "document_id": "runbook-01",
+    "source_id": "playground/runbook",
+    "text": "# Cutover Policy\n\nDr. A. Vance approved the 30-second blue-green drain timeout.\n\n## Rollback\n\nSwitch traffic back immediately if error rate exceeds 1%."
+  }'
+
+curl -X POST http://127.0.0.1:7701/v1/namespaces/playground/consolidate \
+  -H "Content-Type: application/json" \
+  -d '{"min_cluster_size": 2, "similarity_threshold": 0.75, "dry_run": true}'
+```
+
+## Interactive CLI shell and MCP server
+
+Explore Pipe/CQL queries, conflicts, governance policies, and SHA-256 audit chains interactively, or start the MCP `2025-03-26` server:
+
+```bash
+contextdb shell --data-dir /tmp/contextdb-playground --namespace playground
+contextdb mcp serve --url http://127.0.0.1:7701
 ```
 
 ## Operator dashboard workflow
@@ -160,15 +210,15 @@ contextdb connectors serve \
 Use the embedded Admin UI on observe port `7702` for end-to-end inspection and operations:
 
 1. Open `http://127.0.0.1:7702/admin/`.
-2. Check **Metrics** for runtime health, ingest/retrieval rates, and P95 latency.
-3. Open **Operations** to resolve review queue items, approve or reject acquisition candidates, reconcile pending recovery writes, or run time-travel queries.
-4. Open **Belief Debugger** to search claims, inspect source trust timelines and contradiction paths, and trigger **Validate**, **Refute**, **Useful**, or **Stale** actions directly on a claim.
+2. Check **Metrics** and the live **Event Stream** for runtime health, ingest/retrieval rates, and P95 latency.
+3. Open **Operations** and **API Keys** to resolve review queue items, approve or reject acquisition candidates, manage source quarantine, or issue/revoke tenant API keys.
+4. Open **Belief Debugger**, **Graph Explorer**, or **DSL Workbench** to inspect source trust timelines, contradiction paths, and Pipe/CQL queries.
 5. Open **Explain Rank** to compare score-factor deltas between two nodes.
 
-## Release and docs verification
+## Corpus evaluation, docs build, and health verification
 
 ```bash
 npm run docs:build
-contextdb docs schema-catalog verify --report --annotations
+contextdb eval corpus --dataset ./testdata/sample_corpus.jsonl --top-k 5
 contextdb doctor --url http://127.0.0.1:7701 --observe-url http://127.0.0.1:7702 --sample-write
 ```
