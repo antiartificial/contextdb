@@ -256,10 +256,10 @@ curl http://localhost:7701/v1/version
 
 ```json
 {
-  "version": "3.0.1",
+  "version": "3.0.2",
   "api_version": "v1",
-  "docs_version": "3.0.1",
-  "compatibility": "v3.0.1 lean core (/v1 API compatible; pre-1.0 handoff/receipt/connector scaffolding retired)",
+  "docs_version": "3.0.2",
+  "compatibility": "v3.0.2 lean core (/v1 API compatible; pre-1.0 handoff/receipt/connector scaffolding retired)",
   "latest_migration": 8,
   "features": [
     {
@@ -292,7 +292,7 @@ curl http://localhost:7701/v1/version
     { "version": 8, "name": "partitioned_events_and_lag_monitor" }
   ],
   "recommended_docs": "/contextdb/",
-  "release_notes_path": "/contextdb/releases/v3.0.1"
+  "release_notes_path": "/contextdb/releases/v3.0.2"
 }
 ```
 

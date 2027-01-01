@@ -22,7 +22,7 @@ pip install contextdb
 npm install contextdb
 
 # Docker image
-docker pull ghcr.io/antiartificial/contextdb:3.0.1
+docker pull ghcr.io/antiartificial/contextdb:3.0.2
 ```
 
 ## Embedded mode (zero dependencies)

@@ -27,6 +27,7 @@ The `.github/workflows/ci.yml` `release-health` job emits machine-readable `rele
 
 | Release | CI Gates (10/10) | Postgres 16 Migrations | SDKs & Docs | Supply Chain | Highlights |
 |:--------|:-----------------|:-----------------------|:------------|:-------------|:-----------|
+| `v3.0.2` | Passed | `001`-`008` verified | Go, Python, TS, VitePress passed | SPDX 2.3 + SLSA | `contextdb eval corpus` CLI flag aliases (`--dataset`, `--top-k`, `--out`), `sample_corpus.jsonl`, and `README.md` public import polish |
 | `v3.0.1` | Passed | `001`-`008` verified | Go, Python, TS, VitePress passed | SPDX 2.3 + SLSA | Documentation, examples, SDK/MCP/Helm reference refresh, and `context-kitchen-sink v3.0.0` alignment |
 | `v3.0.0` | Passed | `001`-`008` verified | Go, Python, TS, VitePress passed | SPDX 2.3 + SLSA | Lean core surface cull; retired dead options, 111 `v0.x` micro-release pages, and pre-1.0 handoff/receipt/connector scaffolding |
 | `v2.0.0` | Passed | `001`-`008` verified | Go, Python, TS, VitePress passed | SPDX 2.3 + SLSA | Multi-node Scaled Mode, Postgres `LISTEN/NOTIFY` event bus, declarative partitioning, lag-aware read replicas, HTTP vector adapter |
