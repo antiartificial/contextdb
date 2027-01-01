@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.10.0 Release**](docs/releases/v1.10.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.11.0 Release**](docs/releases/v1.11.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.10.0`. Production-ready embedded and Postgres-backed epistemic memory server with MCP `2025-03-26` (Resources, Prompts, branch/view tools), interactive `contextdb shell` REPL, CrewAI/PydanticAI/LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, episodic-to-semantic sleep consolidation, canonical entity aliases + GDPR entity erasure, HTTP NLI contradiction classifier, document chunking with citation spans, Admin UI v3 (Svelte 5 runes, live SSE, API keys), SPDX 2.3 SBOM + SLSA provenance, quorum branch promotion, virtual read views, BM25 + HTTP reranker, OIDC/JWKS + KMS DEK rotation, and SSE + gRPC belief streams.
+**Current release:** `v1.11.0`. Production-ready embedded and Postgres-backed epistemic memory server with per-tenant resource quotas and metering, turnkey Grafana dashboard and PrometheusRule alerts, external JSONL LongMemEval/LoCoMo corpus evaluator (`contextdb eval corpus`), MCP `2025-03-26`, interactive `contextdb shell` REPL, CrewAI/PydanticAI/LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, sleep consolidation, canonical entity aliases, HTTP NLI classifier, Admin UI v3, SPDX 2.3 SBOM + SLSA provenance, quorum branches, virtual views, BM25 + HTTP reranker, and OIDC/JWKS + KMS DEK rotation.
 
 
 ## What & Why

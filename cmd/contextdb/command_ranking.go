@@ -12,12 +12,14 @@ import (
 
 func runEval(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "contextdb eval: expected ranking")
+		fmt.Fprintln(os.Stderr, "contextdb eval: expected ranking or corpus")
 		os.Exit(2)
 	}
 	switch args[0] {
 	case "ranking":
 		runEvalRanking(args[1:])
+	case "corpus":
+		runEvalCorpus(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "contextdb eval: unknown subcommand %q\n", args[0])
 		os.Exit(2)

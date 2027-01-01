@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: contextdb REST API
-  version: "1.10.0"
+  version: "1.11.0"
   description: Bitemporal epistemic graph-vector database REST API.
   license:
     name: MIT
@@ -428,6 +428,20 @@ paths:
       summary: Chunk a document with byte-offset, page, and section provenance spans
       responses:
         "200": { description: Document chunk ingestion report }
+  /v1/admin/tenants/{id}/quota:
+    get:
+      summary: Fetch per-tenant QPS and storage quota configuration (requires admin)
+      responses:
+        "200": { description: Tenant quota }
+    put:
+      summary: Set per-tenant max_nodes, max_bytes, and max_qps limits (requires admin)
+      responses:
+        "200": { description: Saved tenant quota }
+  /v1/admin/tenants/{id}/usage:
+    get:
+      summary: Inspect live per-tenant request, storage, and quota rejection counters (requires admin)
+      responses:
+        "200": { description: Tenant metering snapshot }
   /graphql:
     post:
       summary: Execute a GraphQL query or mutation

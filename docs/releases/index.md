@@ -4,12 +4,13 @@ title: Releases
 
 # Releases
 
-[v1.10.0 release](v1.10.0)
+[v1.11.0 release](v1.11.0)
 
 Release notes are the high-level map of what changed, why it matters, and which docs to read next. The main docs track the latest stable release; feature tables include the version where major capabilities were introduced.
 
 | Release | Date | Theme |
 |:--------|:-----|:------|
+| [v1.11.0](v1.11.0) | 2026-12-31 | Multi-tenant quotas, SRE observability pack, and real-corpus benchmarks: per-tenant storage/QPS quotas + metering, Grafana dashboard + Helm PrometheusRule, `contextdb eval corpus` JSONL runner |
 | [v1.10.0](v1.10.0) | 2026-12-31 | MCP v2, interactive CLI shell, and modularity: MCP 2025-03-26 Resources/Prompts/branch/view tools, `contextdb shell` REPL, CrewAI and PydanticAI adapters, admin/mcp decomposition, feature-matrix sync |
 | [v1.9.0](v1.9.0) | 2026-12-31 | Cognitive memory consolidation, entity resolution, and NLI conflicts: episodic-to-semantic sleep consolidation, canonical entity alias registry + GDPR entity erasure expansion, HTTP NLI contradiction classifier, structured document chunking with citation spans |
 | [v1.8.0](v1.8.0) | 2026-12-31 | Live Admin UI v3, supply-chain signing, and public benchmark CI: Svelte 5 runes migration (zero warnings) + live SSE stream + API Keys tab, SPDX 2.3 SBOM + SLSA provenance + Cosign hooks, LongMemEval/LoCoMo/Contradiction-Stress suite |

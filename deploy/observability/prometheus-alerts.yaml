@@ -1,0 +1,50 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: contextdb-sre-alerts
+  labels:
+    app.kubernetes.io/name: contextdb
+spec:
+  groups:
+    - name: contextdb.availability
+      rules:
+        - alert: ContextDBHighRetrievalErrorRate
+          expr: |
+            sum(rate(contextdb_retrieval_errors_total[5m]))
+              / clamp_min(sum(rate(contextdb_retrieval_total[5m])), 1) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ContextDB retrieval error rate above 5%"
+            description: "Retrieval error ratio exceeded 5% over the last 5 minutes."
+
+        - alert: ContextDBHighIngestRejectionSpike
+          expr: |
+            sum(rate(contextdb_ingest_rejected_total[5m]))
+              / clamp_min(sum(rate(contextdb_ingest_total[5m])), 1) > 0.35
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ContextDB ingest rejection spike (possible source poisoning or policy drift)"
+            description: "More than 35% of writes were rejected by admission/policy gates over 10m."
+
+        - alert: ContextDBLatencyP95Degraded
+          expr: |
+            histogram_quantile(0.95, sum(rate(contextdb_retrieval_latency_ms_bucket[5m])) by (le)) > 250
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ContextDB retrieval p95 latency above 250ms"
+            description: "Check Postgres pgvector index health, reranker latency, or read-replica load."
+
+        - alert: ContextDBRateLimitStorm
+          expr: sum(rate(contextdb_http_rate_limited_total[5m])) > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Sustained HTTP 429 rate-limit rejections"
+            description: "More than 5 req/s rejected by per-tenant rate limiter for 5 minutes."

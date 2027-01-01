@@ -130,3 +130,10 @@ serviceMonitor:
   interval: "30s"
   scrapeTimeout: "10s"
   labels: {}
+
+prometheusRule:
+  enabled: false
+  labels: {}
+  retrievalErrorRateThreshold: 0.05
+  ingestRejectionRateThreshold: 0.35
+  latencyP95MsThreshold: 250

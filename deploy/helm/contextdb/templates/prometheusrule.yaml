@@ -1,0 +1,48 @@
+{{- if .Values.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "contextdb.fullname" . }}
+  labels:
+    {{- include "contextdb.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: {{ include "contextdb.fullname" . }}.alerts
+      rules:
+        - alert: ContextDBHighRetrievalErrorRate
+          expr: |
+            sum(rate(contextdb_retrieval_errors_total[5m]))
+              / clamp_min(sum(rate(contextdb_retrieval_total[5m])), 1) > {{ .Values.prometheusRule.retrievalErrorRateThreshold }}
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ContextDB retrieval error rate degraded"
+        - alert: ContextDBHighIngestRejectionSpike
+          expr: |
+            sum(rate(contextdb_ingest_rejected_total[5m]))
+              / clamp_min(sum(rate(contextdb_ingest_total[5m])), 1) > {{ .Values.prometheusRule.ingestRejectionRateThreshold }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ContextDB ingest rejection spike detected"
+        - alert: ContextDBLatencyP95Degraded
+          expr: |
+            histogram_quantile(0.95, sum(rate(contextdb_retrieval_latency_ms_bucket[5m])) by (le)) > {{ .Values.prometheusRule.latencyP95MsThreshold }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ContextDB retrieval p95 latency exceeded threshold"
+        - alert: ContextDBRateLimitStorm
+          expr: sum(rate(contextdb_http_rate_limited_total[5m])) > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ContextDB sustained per-tenant rate-limit rejections"
+{{- end }}
