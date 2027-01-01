@@ -709,3 +709,130 @@ func acquisitionPrompt(taskType string, topics []string) string {
 		return "Acquire source-backed evidence and ingest it into this namespace."
 	}
 }
+
+// AcquisitionRetryCandidate describes an unresolved failed acquisition connector attempt.
+type AcquisitionRetryCandidate struct {
+	TaskID         string    `json:"task_id"`
+	ConnectorID    string    `json:"connector_id"`
+	ConnectorType  string    `json:"connector_type"`
+	TargetURL      string    `json:"target_url,omitempty"`
+	LastReceiptID  uuid.UUID `json:"last_receipt_id"`
+	LastAttemptAt  time.Time `json:"last_attempt_at"`
+	Attempts       int       `json:"attempts"`
+	LastStatusCode int       `json:"last_status_code,omitempty"`
+	PayloadSHA256  string    `json:"payload_sha256"`
+	IdempotencyKey string    `json:"idempotency_key,omitempty"`
+	LastError      string    `json:"last_error,omitempty"`
+	Retryable      bool      `json:"retryable,omitempty"`
+}
+
+// AcquisitionRetryRecommendation adds dry-run retry pacing guidance to a failed acquisition attempt.
+type AcquisitionRetryRecommendation struct {
+	AcquisitionRetryCandidate
+	RecommendedAfter time.Time `json:"recommended_after"`
+	DelaySeconds     int       `json:"delay_seconds"`
+	Ready            bool      `json:"ready"`
+	Reason           string    `json:"reason"`
+}
+
+// AcquisitionRetryCandidates returns latest unresolved failed connector attempts without executing retries.
+func (h *NamespaceHandle) AcquisitionRetryCandidates(ctx context.Context, after time.Time) ([]AcquisitionRetryCandidate, error) {
+	receipts, err := h.AcquisitionExecutionReceipts(ctx, after)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(receipts, func(i, j int) bool {
+		return receipts[i].ExecutedAt.Before(receipts[j].ExecutedAt)
+	})
+	candidates := map[string]AcquisitionRetryCandidate{}
+	for _, receipt := range receipts {
+		key := receipt.TaskID + "\x00" + receipt.ConnectorID + "\x00" + receipt.PayloadSHA256
+		candidate := candidates[key]
+		candidate.Attempts++
+		if receipt.Success {
+			delete(candidates, key)
+			continue
+		}
+		candidate.TaskID = receipt.TaskID
+		candidate.ConnectorID = receipt.ConnectorID
+		candidate.ConnectorType = receipt.ConnectorType
+		candidate.TargetURL = receipt.TargetURL
+		candidate.LastReceiptID = receipt.ReceiptID
+		candidate.LastAttemptAt = receipt.ExecutedAt
+		candidate.LastStatusCode = receipt.StatusCode
+		candidate.PayloadSHA256 = receipt.PayloadSHA256
+		candidate.IdempotencyKey = receipt.IdempotencyKey
+		candidate.LastError = receipt.Error
+		candidate.Retryable = receipt.Retryable
+		candidates[key] = candidate
+	}
+	out := make([]AcquisitionRetryCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		out = append(out, candidate)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].LastAttemptAt.After(out[j].LastAttemptAt)
+	})
+	return out, nil
+}
+
+// AcquisitionRetryRecommendations returns read-only backoff guidance for unresolved acquisition failures.
+func (h *NamespaceHandle) AcquisitionRetryRecommendations(ctx context.Context, after time.Time, now time.Time) ([]AcquisitionRetryRecommendation, error) {
+	candidates, err := h.AcquisitionRetryCandidates(ctx, after)
+	if err != nil {
+		return nil, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	out := make([]AcquisitionRetryRecommendation, 0, len(candidates))
+	for _, candidate := range candidates {
+		delay := acquisitionRetryBackoff(candidate.Attempts)
+		recommendedAfter := candidate.LastAttemptAt.Add(delay)
+		ready := candidate.Retryable && !now.Before(recommendedAfter)
+		reason := "terminal_failure"
+		if candidate.Retryable {
+			reason = "waiting_for_backoff"
+			if ready {
+				reason = "ready_for_operator_retry"
+			}
+		}
+		out = append(out, AcquisitionRetryRecommendation{
+			AcquisitionRetryCandidate: candidate,
+			RecommendedAfter:          recommendedAfter,
+			DelaySeconds:              int(delay.Seconds()),
+			Ready:                     ready,
+			Reason:                    reason,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Ready != out[j].Ready {
+			return out[i].Ready
+		}
+		return out[i].RecommendedAfter.Before(out[j].RecommendedAfter)
+	})
+	return out, nil
+}
+
+func acquisitionStatusRetryable(statusCode int) bool {
+	switch statusCode {
+	case 408, 425, 429, 500, 502, 503, 504:
+		return true
+	default:
+		return false
+	}
+}
+
+func acquisitionRetryBackoff(attempts int) time.Duration {
+	if attempts <= 1 {
+		return time.Minute
+	}
+	delay := time.Minute
+	for i := 1; i < attempts; i++ {
+		delay *= 2
+		if delay >= time.Hour {
+			return time.Hour
+		}
+	}
+	return delay
+}

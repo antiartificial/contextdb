@@ -94,11 +94,6 @@ type Options struct {
 	// CACertFile specifies an optional PEM CA bundle for ModeRemote TLS verification.
 	CACertFile string
 
-	// ObserveAddr is the address to bind the metrics/pprof server.
-	// Empty string disables the observability server.
-	// Default: ":7702"
-	ObserveAddr string
-
 	// Logger is used for structured logging. Defaults to slog.Default().
 	Logger *slog.Logger
 
@@ -133,18 +128,6 @@ type Options struct {
 	// Default false preserves the historic behavior that each admitted Write
 	// creates a node unless the individual WriteRequest opts in.
 	DedupWrites bool
-
-	// QdrantAddr is the Qdrant gRPC address for ModeScaled.
-	// Example: "localhost:6334"
-	QdrantAddr string
-
-	// RedisAddr is the Redis address for ModeScaled.
-	// Example: "localhost:6379"
-	RedisAddr string
-
-	// VectorDimensions is the embedding vector dimensionality for ModeScaled.
-	// Required when using Qdrant. Default: 1536.
-	VectorDimensions int
 
 	// PostgresHNSWDims enables an opt-in pgvector partial expression HNSW cosine
 	// index on vector_entries.embedding for vectors of this fixed dimension (1..2000).

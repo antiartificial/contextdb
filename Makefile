@@ -2,7 +2,7 @@ MODULE := github.com/antiartificial/contextdb
 BIN    := contextdb
 GOFLAGS := -mod=readonly
 
-.PHONY: all build test test-verbose cover bench longmemeval fitness bench-mteb bench-adversarial run lint tidy clean helm-lint help
+.PHONY: all build test test-verbose test-core test-ingest test-retrieval bench bench-sourced bench-adversarial run lint tidy clean helm-lint cover cover-text help
 
 all: build test ## Build, then run tests (default)
 
@@ -10,7 +10,7 @@ build: ## Build the binary to ./bin/contextdb
 	@mkdir -p bin
 	go build $(GOFLAGS) -o bin/$(BIN) ./cmd/$(BIN)
 
-run: build ## Build and run the embedded demo
+run: build ## Build and run the embedded server
 	./bin/$(BIN)
 
 test: ## Run all tests (short output)
@@ -28,21 +28,11 @@ test-ingest: ## Run ingest (admission) tests only
 test-retrieval: ## Run retrieval fusion tests only
 	go test $(GOFLAGS) -v ./internal/retrieval/...
 
-bench: ## Run bench visualisation tests (writes /tmp/contextdb_bench.html)
-	go test $(GOFLAGS) -v -run TestBench ./bench/...
-	@echo ""
-	@echo "HTML report: /tmp/contextdb_bench.html"
+bench: ## Run LongMemEval, LoCoMo, and Contradiction-Stress benchmark suite
+	bash scripts/run-benchmarks.sh
 
-fitness: ## Run fitness evaluation suite
-	go test $(GOFLAGS) -v -run TestFitness ./bench/...
-
-longmemeval: ## Run LongMemEval benchmark (synthetic dataset)
-	go test $(GOFLAGS) -v -run TestRunner ./bench/longmemeval/...
-
-bench-mteb: ## Run MTEB retrieval quality benchmark
-	go test $(GOFLAGS) -v -run TestRunner ./bench/mteb/...
-	@echo ""
-	@echo "MTEB benchmark complete."
+bench-sourced: ## Run sourced retrieval and token-budget quality evaluation
+	go test $(GOFLAGS) -v -run TestV1SourcedEvalSuite ./bench/...
 
 bench-adversarial: ## Run adversarial poisoning and temporal consistency tests
 	go test $(GOFLAGS) -v ./bench/adversarial/...
@@ -50,7 +40,7 @@ bench-adversarial: ## Run adversarial poisoning and temporal consistency tests
 helm-lint: ## Lint Helm chart
 	helm lint deploy/helm/contextdb
 
-cover: ## Run tests with coverage and open HTML report
+cover: ## Run tests with coverage and write HTML report
 	@mkdir -p .coverage
 	go test $(GOFLAGS) -coverprofile=.coverage/coverage.out ./...
 	go tool cover -html=.coverage/coverage.out -o .coverage/coverage.html
@@ -64,7 +54,7 @@ cover-text: ## Show coverage summary in terminal
 tidy: ## Tidy go.mod and go.sum
 	go mod tidy
 
-lint: ## Run go vet (add golangci-lint if available)
+lint: ## Run go vet
 	go vet ./...
 
 clean: ## Remove build artifacts

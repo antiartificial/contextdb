@@ -17,7 +17,7 @@ import (
 
 func runSnapshot(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "contextdb snapshot: expected export, import, verify, rehearse, receipt, or lifecycle")
+		fmt.Fprintln(os.Stderr, "contextdb snapshot: expected export, import, or verify")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -27,12 +27,6 @@ func runSnapshot(args []string) {
 		runSnapshotImport(args[1:])
 	case "verify":
 		runSnapshotVerify(args[1:])
-	case "rehearse":
-		runSnapshotRehearse(args[1:])
-	case "receipt":
-		runSnapshotReceipt(args[1:])
-	case "lifecycle":
-		runSnapshotLifecycle(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "contextdb snapshot: unknown subcommand %q\n", args[0])
 		os.Exit(2)
@@ -120,15 +114,9 @@ func runSnapshotImport(args []string) {
 	inPath := fs.String("in", "-", "input NDJSON file, or - for stdin")
 	dryRun := fs.Bool("dry-run", false, "validate the snapshot without writing")
 	reportOut := fs.Bool("report", false, "print a JSON import report")
-	promotionNote := fs.String("promotion-note", "", "operator note to include in the promotion receipt")
-	promotionReport := fs.String("promotion-report", "", "JSON promotion receipt to write after successful import")
 	downloadURL := fs.String("download-url", "", "optional presigned S3/GCS or HTTP GET URL to download the snapshot")
 	objectToken := fs.String("object-token", os.Getenv("CONTEXTDB_SNAPSHOT_OBJECT_TOKEN"), "optional bearer token for object store download")
 	_ = fs.Parse(args)
-	if *dryRun && strings.TrimSpace(*promotionReport) != "" {
-		fmt.Fprintln(os.Stderr, "contextdb snapshot import: --promotion-report requires a real import, not --dry-run")
-		os.Exit(2)
-	}
 
 	var in io.Reader
 	if strings.TrimSpace(*downloadURL) != "" {
@@ -161,18 +149,6 @@ func runSnapshotImport(args []string) {
 		fmt.Fprintf(os.Stderr, "contextdb snapshot import: %v\n", err)
 		os.Exit(1)
 	}
-	if !*dryRun {
-		if err := writeSnapshotPromotionReceipt(*promotionReport, snapshotPromotionReceiptOptions{
-			Namespace:  *namespace,
-			BackupPath: *inPath,
-			Note:       *promotionNote,
-			ImportedAt: time.Now(),
-			Report:     report,
-		}); err != nil {
-			fmt.Fprintf(os.Stderr, "contextdb snapshot import: %v\n", err)
-			os.Exit(1)
-		}
-	}
 	if *reportOut {
 		writeIndentedJSON(report)
 	} else if *dryRun {
@@ -193,67 +169,6 @@ func runSnapshotVerify(args []string) {
 			writeIndentedJSON(report)
 		}
 		fmt.Fprintf(os.Stderr, "contextdb snapshot verify: %v\n", err)
-		os.Exit(1)
-	}
-	if *reportOut {
-		writeIndentedJSON(report)
-	} else {
-		fmt.Fprintln(os.Stdout, "ok")
-	}
-}
-
-func runSnapshotRehearse(args []string) {
-	fs := flag.NewFlagSet("contextdb snapshot rehearse", flag.ExitOnError)
-	namespace := fs.String("namespace", "restore-preview", "namespace to dry-run the import into")
-	manifestPath := fs.String("manifest", "", "JSON artifact manifest to verify")
-	inPath := fs.String("in", "", "input NDJSON file, defaults to manifest backup_file beside manifest")
-	reportOut := fs.Bool("report", false, "print a JSON rehearsal report")
-	_ = fs.Parse(args)
-
-	db := openSnapshotDB()
-	defer db.Close()
-	report, err := rehearseSnapshotRestore(context.Background(), db, *namespace, *manifestPath, *inPath)
-	if err != nil {
-		if *reportOut && (report.Verification.Manifest != "" || len(report.Verification.ValidationErrors) > 0) {
-			writeIndentedJSON(report)
-		}
-		fmt.Fprintf(os.Stderr, "contextdb snapshot rehearse: %v\n", err)
-		os.Exit(1)
-	}
-	if *reportOut {
-		writeIndentedJSON(report)
-	} else {
-		fmt.Fprintln(os.Stdout, "ok")
-	}
-}
-
-func runSnapshotReceipt(args []string) {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "contextdb snapshot receipt: expected verify")
-		os.Exit(2)
-	}
-	switch args[0] {
-	case "verify":
-		runSnapshotReceiptVerify(args[1:])
-	default:
-		fmt.Fprintf(os.Stderr, "contextdb snapshot receipt: unknown subcommand %q\n", args[0])
-		os.Exit(2)
-	}
-}
-
-func runSnapshotReceiptVerify(args []string) {
-	fs := flag.NewFlagSet("contextdb snapshot receipt verify", flag.ExitOnError)
-	promotionReport := fs.String("promotion-report", "", "JSON promotion receipt to verify")
-	manifestPath := fs.String("manifest", "", "JSON artifact manifest to compare against")
-	reportOut := fs.Bool("report", false, "print a JSON receipt verification report")
-	_ = fs.Parse(args)
-
-	report, err := verifySnapshotPromotionReceipt(*promotionReport, *manifestPath)
-	if err != nil {
-		if *reportOut && (report.PromotionReport != "" || len(report.ValidationErrors) > 0) {
-			writeIndentedJSON(report)
-		}
-		fmt.Fprintf(os.Stderr, "contextdb snapshot receipt verify: %v\n", err)
 		os.Exit(1)
 	}
 	if *reportOut {

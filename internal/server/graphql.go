@@ -143,12 +143,6 @@ func inspectGraphQLDocument(doc *ast.Document) (hasMutation, hasAdminMutation bo
 		for _, sel := range ss.Selections {
 			switch node := sel.(type) {
 			case *ast.Field:
-				if depth == 0 && node.Name != nil {
-					switch node.Name.Value {
-					case "deliverReviewHandoffWebhook", "retryReviewHandoffWebhook":
-						hasAdminMutation = true
-					}
-				}
 				d := walk(node.SelectionSet, depth+1, seen)
 				if d > best {
 					best = d
@@ -207,17 +201,9 @@ type graphQLTypes struct {
 	sourceTrustPointType                    *graphql.Object
 	reviewItemType                          *graphql.Object
 	reviewDecisionType                      *graphql.Object
-	reviewEscalationGroupType               *graphql.Object
-	reviewEscalationDigestType              *graphql.Object
-	reviewHandoffWebhookDeliveryType        *graphql.Object
-	reviewHandoffDeliveryReceiptType        *graphql.Object
-	reviewHandoffRetryCandidateType         *graphql.Object
-	reviewHandoffRetryRecommendationType    *graphql.Object
-	reviewHandoffRetryStatusFamilyCountType *graphql.Object
-	reviewHandoffRetryOwnerCountType        *graphql.Object
-	reviewHandoffRetryEscalationCountType   *graphql.Object
-	reviewHandoffRetryFatigueSummaryType    *graphql.Object
-	citedClaimType                          *graphql.Object
+	reviewEscalationGroupType *graphql.Object
+	reviewEscalationDigestType *graphql.Object
+	citedClaimType             *graphql.Object
 	narrativeReportType                     *graphql.Object
 	knowledgeGapType                        *graphql.Object
 	gapReportType                           *graphql.Object
@@ -238,7 +224,6 @@ func (s *GraphQLServer) buildSchema() (graphql.Schema, error) {
 	t := &graphQLTypes{}
 	s.initCoreAndEpistemicTypes(t)
 	s.initReviewCoreTypes(t)
-	s.initReviewHandoffTypes(t)
 	s.initGraphAndRankTypes(t)
 	return graphql.NewSchema(graphql.SchemaConfig{
 		Query:    s.buildQueryObject(t),

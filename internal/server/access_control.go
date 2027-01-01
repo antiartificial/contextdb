@@ -188,9 +188,7 @@ func requiredPermission(r *http.Request) Permission {
 	}
 	if route, ok := namespaceRoute(p); ok {
 		// Operational/admin namespace routes require PermAdmin.
-		if route == "review/handoff-webhooks/deliver" ||
-			route == "review/handoff-webhooks/retry" ||
-			route == "acquisition/execute" ||
+		if route == "acquisition/execute" ||
 			(route == "policy" && r.Method == http.MethodPut) ||
 			strings.HasPrefix(route, "acquisition/review/") ||
 			strings.HasPrefix(route, "review/worker/") ||
@@ -207,7 +205,6 @@ func requiredPermission(r *http.Request) Permission {
 				route == "rank/explain" ||
 				route == "gaps" ||
 				route == "acquisition/plan" ||
-				route == "review/handoff-webhooks/plan" ||
 				strings.HasPrefix(route, "consensus/") ||
 				(strings.HasPrefix(route, "branches/") && strings.HasSuffix(route, "/retrieve")) ||
 				route == "query" {

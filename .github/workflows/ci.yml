@@ -47,13 +47,6 @@ jobs:
       - name: Unit tests
         run: go test -count=1 ./...
 
-      - name: Verify public schema catalog
-        run: |
-          go run ./cmd/contextdb docs schema-catalog verify \
-            --annotations-out schema-catalog-annotations.txt \
-            --report
-          cat schema-catalog-annotations.txt
-
       - name: Vulnerability scan (advisory)
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
         continue-on-error: true

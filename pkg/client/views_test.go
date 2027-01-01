@@ -9,7 +9,7 @@ import (
 
 func TestVirtualReadViewWeightedAndBudgeted(t *testing.T) {
 	ctx := context.Background()
-	db, err := Open(Options{VectorDimensions: 4})
+	db, err := Open(Options{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

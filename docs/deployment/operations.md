@@ -57,16 +57,6 @@ contextdb doctor --backup-marker /var/lib/contextdb/.last-backup --max-backup-ag
 
 The JSON report includes a `backup_readiness` check with the observed marker age.
 
-If your lifecycle index metadata is published to an ops endpoint, add a published catalog freshness check to the same doctor report:
-
-```bash
-contextdb doctor \
-  --published-backup-url https://ops.example/contextdb/lifecycle-index.json \
-  --max-published-backup-age 24h
-```
-
-The check fetches the published metadata, validates its `generated_at`, and reports `published_backup_freshness` without downloading backup contents.
-
 ### Store Consistency
 
 Add `--store-consistency` when doctor runs on the same host and environment as the local contextdb data directory:
@@ -77,58 +67,6 @@ CONTEXTDB_DATA_DIR=/var/lib/contextdb \
 ```
 
 The check samples valid graph nodes, verifies content fingerprint lookup for fingerprinted nodes, and uses vector search to confirm vector-bearing graph nodes are visible in the vector index. Missing vector hits are reported as rebuild candidates. The check is read-only and opt-in.
-
-Add one or more `--kv-key` flags to sample expected hot cache keys during the same local doctor run:
-
-```bash
-CONTEXTDB_DATA_DIR=/var/lib/contextdb \
-  contextdb doctor --kv-key context:my-app:active --kv-key context:my-app:summary
-```
-
-Missing keys are reported as refresh candidates in a `kv_consistency` check. The check only reads the configured keys and does not refresh or mutate the cache.
-
-For derived KV values, add `--kv-derived-key` and optionally tune `--max-kv-derived-age`:
-
-```bash
-CONTEXTDB_DATA_DIR=/var/lib/contextdb \
-  contextdb doctor --kv-derived-key context:prod:support:recent-nodes --max-kv-derived-age 2h
-```
-
-The `kv_derived_freshness` check reads the cached JSON metadata, validates the `kind` and `generated_at` fields, and reports stale, missing, or malformed derived values without rewriting the cache. When the check fails, the detail includes a dry-run `recommended_repair_command` shaped like `contextdb repair kv-cache --key ... --derive recent-nodes --derive-namespace ... --report`.
-
-To include published backup repair receipt evidence in the same health report, pair the receipt with the local lifecycle index:
-
-```bash
-contextdb doctor \
-  --published-backup-index "$CONTEXTDB_BACKUP_DIR/contextdb-backups.index.json" \
-  --published-backup-receipt "$CONTEXTDB_BACKUP_DIR/published-backup-repair.receipt.json"
-```
-
-The `published_backup_receipt_verify` check compares the receipt payload hash and catalog metadata with the local lifecycle index without contacting the published endpoint.
-
-To include derived KV refresh receipt evidence in the same health report, pair the refresh receipt with the reviewed value artifact when it is available:
-
-```bash
-contextdb doctor \
-  --kv-refresh-receipt context-prod-support-recent-nodes.receipt.json \
-  --kv-refresh-value-file context-prod-support-recent-nodes.value.json
-```
-
-The `kv_refresh_receipt_verify` check validates the receipt structure, embedded executed report evidence, recomputed doctor command, and optional reviewed value SHA-256.
-
-Use `contextdb repair kv-cache` after reviewing missing hot keys and choosing the exact cache value to restore. The command is dry-run by default and only writes with `--execute`:
-
-```bash
-CONTEXTDB_DATA_DIR=/var/lib/contextdb \
-  contextdb repair kv-cache --key context:my-app:active --value-file ./active-context.json --report
-
-CONTEXTDB_DATA_DIR=/var/lib/contextdb \
-  contextdb repair kv-cache --key context:my-app:active --value-file ./active-context.json --execute --report
-```
-
-The repair report lists present keys, missing keys, refresh candidates, skipped keys, and written keys. Existing keys are skipped unless `--overwrite` is set.
-
-For graph-derived session context values, use the [KV derivation recipes](/deployment/kv-derivation-recipes) to choose stable hot-key names, labels, and review steps before executing a refresh. The stale derived KV repair recipe starts from doctor's `recommended_repair_command`, preserves the first run as a dry-run report, executes only after payload review, can write a `--receipt-out` audit file, verifies that receipt with `contextdb repair kv-cache receipt verify`, and reruns doctor to confirm freshness.
 
 Use `contextdb repair vector-index` after reviewing candidates and choosing a maintenance window. The command is dry-run by default and only mutates the vector index with `--execute`:
 

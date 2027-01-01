@@ -1,26 +1,23 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
 	"github.com/antiartificial/contextdb/internal/buildinfo"
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/doctor"
 	"github.com/antiartificial/contextdb/internal/store"
-	"github.com/google/uuid"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/url"
-	"os"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
 )
 
 func outputWriter(path string) (io.Writer, func(), error) {
@@ -76,35 +73,6 @@ type vectorIndexRepairReport struct {
 	ValidationErrors []string `json:"validation_errors,omitempty"`
 }
 
-func publishBundleKey(bundle snapshotLifecycleIndexPublishBundleSummary) string {
-	return bundle.Namespace + "\x00" + bundle.CreatedAt + "\x00" + bundle.Summary
-}
-
-func bundleIndexValidationPrefix(item rankingEvalBaselineArtifactManifestVerifyBundleIndexVerifyReportItem, msg string) string {
-	label := strings.TrimSpace(item.Kind)
-	if label == "" {
-		label = "artifact"
-	}
-	if strings.TrimSpace(item.Path) != "" {
-		return fmt.Sprintf("%s %s: %s", label, item.Path, msg)
-	}
-	return fmt.Sprintf("%s: %s", label, msg)
-}
-
-func artifactManifestValidationPrefix(item rankingEvalBaselineArtifactManifestVerifyReportItem, msg string) string {
-	label := strings.TrimSpace(item.Kind)
-	if label == "" {
-		label = "artifact"
-	}
-	if strings.TrimSpace(item.Version) != "" {
-		label = item.Version + " " + label
-	}
-	if strings.TrimSpace(item.Path) != "" {
-		return fmt.Sprintf("%s %s: %s", label, item.Path, msg)
-	}
-	return fmt.Sprintf("%s: %s", label, msg)
-}
-
 func absInt(value int) int {
 	if value < 0 {
 		return -value
@@ -114,15 +82,6 @@ func absInt(value int) int {
 
 func markdownInline(value string) string {
 	return strings.ReplaceAll(value, "`", "'")
-}
-
-func ciAnnotationEscape(value string) string {
-	value = strings.ReplaceAll(value, "%", "%25")
-	value = strings.ReplaceAll(value, "\r", "%0D")
-	value = strings.ReplaceAll(value, "\n", "%0A")
-	value = strings.ReplaceAll(value, ":", "%3A")
-	value = strings.ReplaceAll(value, ",", "%2C")
-	return value
 }
 
 func markdownCell(value string) string {
@@ -183,14 +142,6 @@ func buildStoreConsistencyCheck(ctx context.Context, graph store.GraphStore, vec
 		return doctor.CheckResult{Name: "store_consistency", OK: false, Detail: detail + ": " + strings.Join(issues, "; ")}
 	}
 	return doctor.CheckResult{Name: "store_consistency", OK: true, Detail: detail}
-}
-
-func isLowerHexSHA256(value string) bool {
-	if len(value) != sha256.Size*2 {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil && strings.ToLower(value) == value
 }
 
 func buildVectorIndexRepairReport(ctx context.Context, graph store.GraphStore, vecs store.VectorIndex, namespace string, sampleLimit int, execute bool) (vectorIndexRepairReport, error) {
@@ -277,63 +228,6 @@ func scoredResultsContainNode(results []core.ScoredNode, id uuid.UUID) bool {
 	return false
 }
 
-func sortedStringKeys[V any](values map[string]V) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-func readJSONFile(path string, out any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, out)
-}
-
-func shellQuote(value string) string {
-	if value == "" {
-		return "''"
-	}
-	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
-}
-
-func publishJSON(ctx context.Context, client *http.Client, publishURL, method, token string, payload any) (string, string, error) {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", "", fmt.Errorf("encode publish payload: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, publishURL, bytes.NewReader(body))
-	if err != nil {
-		return "", "", fmt.Errorf("build publish request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", fmt.Errorf("publish manifest: %w", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return resp.Status, "", fmt.Errorf("read publish response: %w", err)
-	}
-	response := strings.TrimSpace(string(data))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.Status, response, fmt.Errorf("publish manifest: unexpected status %s", resp.Status)
-	}
-	return resp.Status, response, nil
-}
-
 func normalizeEndpoint(raw string) (string, error) {
 	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
 	if raw == "" {
@@ -394,19 +288,6 @@ func writeTextFile(path, value string) error {
 	return os.WriteFile(path, []byte(value), 0o644)
 }
 
-type repeatedStringFlag []string
-
-func (f *repeatedStringFlag) String() string {
-	return strings.Join(*f, ",")
-}
-
-func (f *repeatedStringFlag) Set(value string) error {
-	for _, part := range splitComma(value) {
-		*f = append(*f, part)
-	}
-	return nil
-}
-
 func getenv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -439,16 +320,6 @@ func parseEnvInt(key string, fallback int) int {
 	return parsed
 }
 
-func mapKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// splitComma splits a comma-separated string into a slice of non-empty trimmed values.
 func splitComma(s string) []string {
 	if s == "" {
 		return nil

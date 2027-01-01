@@ -59,11 +59,11 @@ func TestM1_RBACPermissionsAndTenantIsolation(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/v1/namespaces/app/review/handoff-webhooks/retry-candidates", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v1/namespaces/app/review/queue", nil)
 	req.Header.Set("Authorization", "Bearer acme:read:r")
 	restHandler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("read token GET retry-candidates = %d, want 200: %s", w.Code, w.Body.String())
+		t.Fatalf("read token GET review/queue = %d, want 200: %s", w.Code, w.Body.String())
 	}
 
 	// Read-only token must be forbidden on /debug/pprof/heap and /metrics.
@@ -90,7 +90,6 @@ func TestM1_RBACPermissionsAndTenantIsolation(t *testing.T) {
 	// Write token must be forbidden on admin operational routes.
 	for _, p := range []string{
 		"/v1/namespaces/app/acquisition/execute",
-		"/v1/namespaces/app/review/handoff-webhooks/deliver",
 		"/v1/namespaces/app/review/worker/cycle",
 		"/v1/namespaces/app/recovery/reconcile",
 	} {
