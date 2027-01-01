@@ -50,8 +50,8 @@ func TestMCPStdioLifecycleAndAllTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
 		t.Fatalf("decode tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 6 {
-		t.Fatalf("expected 6 MCP tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 11 {
+		t.Fatalf("expected 11 MCP tools, got %d", len(listResp.Result.Tools))
 	}
 
 	// Extract both node IDs from remember responses.
