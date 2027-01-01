@@ -5,9 +5,9 @@
 
 Most vector databases treat embeddings as the whole story. But AI systems that interact with the real world need facts that expire, sources that lie, memory that decays, and context that matters. contextdb handles all four.
 
-[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.9.0 Release**](docs/releases/v1.9.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
+[**Documentation**](https://antiartificial.github.io/contextdb) | [**Quick Start**](https://antiartificial.github.io/contextdb/quick-start) | [**v1.10.0 Release**](docs/releases/v1.10.0.md) | [**MCP Server**](docs/api/mcp.md) | [**OpenAPI**](api/openapi.yaml) | [**GraphQL**](https://antiartificial.github.io/contextdb/api/graphql) | [**Feature Matrix**](https://antiartificial.github.io/contextdb/feature-matrix)
 
-**Current release:** `v1.9.0`. Production-ready embedded and Postgres-backed epistemic memory server with episodic-to-semantic sleep consolidation, canonical entity alias resolution across ingest and GDPR erasure, pluggable HTTP NLI contradiction classification, structured document chunking with citation spans, Admin UI v3 (Svelte 5 runes, live SSE, API keys), SPDX 2.3 SBOM + SLSA provenance, quorum branch promotion, cross-namespace virtual views, BM25 + HTTP reranker, OIDC/JWKS + KMS DEK rotation, native MCP server, and SSE + gRPC belief streams.
+**Current release:** `v1.10.0`. Production-ready embedded and Postgres-backed epistemic memory server with MCP `2025-03-26` (Resources, Prompts, branch/view tools), interactive `contextdb shell` REPL, CrewAI/PydanticAI/LangGraph/LlamaIndex/Vercel AI/OpenAI Agents adapters, episodic-to-semantic sleep consolidation, canonical entity aliases + GDPR entity erasure, HTTP NLI contradiction classifier, document chunking with citation spans, Admin UI v3 (Svelte 5 runes, live SSE, API keys), SPDX 2.3 SBOM + SLSA provenance, quorum branch promotion, virtual read views, BM25 + HTTP reranker, OIDC/JWKS + KMS DEK rotation, and SSE + gRPC belief streams.
 
 
 ## What & Why

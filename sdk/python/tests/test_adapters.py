@@ -147,3 +147,37 @@ def test_llamaindex_and_sse_stream_events() -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_crewai_and_pydantic_ai_adapters() -> None:
+    import httpx
+    from contextdb.adapters import ContextDBCrewAIMemory, ContextDBPydanticAIMemory
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/write"):
+            return httpx.Response(200, json={"node_id": "n-9", "admitted": True})
+        if req.url.path.endswith("/retrieve"):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [{"id": "n-9", "namespace": "crewai", "labels": ["Claim"], "properties": {"text": "Use blue-green"}, "score": 0.91, "confidence_score": 0.9}],
+                    "token_budget": 1200,
+                    "tokens_used": 12,
+                },
+            )
+        if req.url.path.endswith("/gdpr/erase"):
+            return httpx.Response(200, json={"NodesRetracted": 1})
+        return httpx.Response(200, json={"results": []})
+
+    with ContextDB("https://api.example", transport=httpx.MockTransport(handler)) as db:
+        crew = ContextDBCrewAIMemory(db, namespace="crewai")
+        assert crew.save("Use blue-green", {"env": "prod"}, agent="planner") == "n-9"
+        found = crew.search("blue-green", limit=3, score_threshold=0.5)
+        assert len(found) == 1 and found[0]["context"] == "Use blue-green"
+        assert crew.reset()["NodesRetracted"] == 1
+
+        pai = ContextDBPydanticAIMemory(db, namespace="pydantic-ai")
+        assert len(pai.as_tools()) == 2
+        assert pai.remember("Use blue-green")["node_id"] == "n-9"
+        recalled = pai.recall("blue-green")
+        assert recalled["items"][0]["text"] == "Use blue-green"
