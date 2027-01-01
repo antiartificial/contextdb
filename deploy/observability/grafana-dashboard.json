@@ -1,0 +1,49 @@
+{
+  "title": "ContextDB SRE Overview",
+  "uid": "contextdb-sre-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["contextdb", "epistemics", "sre"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Ingest & Admission Rate",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "rate(contextdb_ingest_total[5m])", "legendFormat": "ingest/s" },
+        { "expr": "rate(contextdb_ingest_admitted_total[5m])", "legendFormat": "admitted/s" },
+        { "expr": "rate(contextdb_ingest_rejected_total[5m])", "legendFormat": "rejected/s" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Retrieval Throughput & Error Rate",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "rate(contextdb_retrieval_total[5m])", "legendFormat": "retrieve/s" },
+        { "expr": "rate(contextdb_retrieval_errors_total[5m])", "legendFormat": "errors/s" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Retrieval P95 Latency (ms)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(contextdb_retrieval_latency_ms_bucket[5m])) by (le))", "legendFormat": "p95 ms" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Rate Limiting & Quota Rejections",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "rate(contextdb_http_rate_limited_total[5m])", "legendFormat": "rate-limited/s" }
+      ]
+    }
+  ]
+}

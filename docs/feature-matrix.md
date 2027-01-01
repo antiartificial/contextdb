@@ -155,5 +155,6 @@ This matrix is the implementation contract for the current codebase. "Introduced
 | Admin UI v3 (Svelte 5), SPDX SBOM & public benchmark suite | Implemented | v1.8.0 | `ui`, `supply-chain`, `benchmarks` | Svelte 5 runes Admin UI with live SSE stream and API Keys tab, SPDX 2.3 SBOM + SLSA attestations, CI-verified LongMemEval/LoCoMo/Contradiction-Stress suite |
 | Sleep consolidation, entity aliases, NLI & document chunking | Implemented | v1.9.0 | `epistemics`, `ingest` | Episodic-to-semantic sleep consolidation, canonical entity alias registry + GDPR entity erasure expansion, HTTP NLI contradiction classifier, document chunking with citation spans |
 | MCP 2025-03-26, `contextdb shell` REPL & CrewAI/PydanticAI | Implemented | v1.10.0 | `agents`, `cli`, `sdk` | MCP Resources/Prompts/branch/view tools, interactive `contextdb shell` DSL/epistemics REPL, CrewAI and PydanticAI Python adapters |
+| Multi-tenant quotas, SRE observability pack & JSONL corpus eval | Implemented | v1.11.0 | `security`, `observability`, `benchmarks` | KV-backed `/v1/admin/tenants/{id}/quota` + `/usage`, Grafana dashboard + Helm `PrometheusRule`, and `contextdb eval corpus` for external JSONL datasets |
 
 Post-1.0 roadmap items are tracked in GitHub Milestones rather than in-repo planning documents. See the [Releases](releases/) index.

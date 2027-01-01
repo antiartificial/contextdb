@@ -18,6 +18,7 @@ import (
 type RESTServer struct {
 	db             *client.DB
 	broker         *EventBroker
+	quotas         *TenantQuotaManager
 	gdprMu         sync.Mutex
 	gdprSigningKey string
 	gdprKeys       *compact.GDPRKeyStore
@@ -25,7 +26,12 @@ type RESTServer struct {
 
 // NewRESTServer returns a REST server backed by the given DB.
 func NewRESTServer(db *client.DB) *RESTServer {
-	return &RESTServer{db: db, broker: NewEventBroker()}
+	_, _, kv, _ := db.Stores()
+	return &RESTServer{
+		db:     db,
+		broker: NewEventBroker(),
+		quotas: NewTenantQuotaManager(kv),
+	}
 }
 
 // Handler returns an http.Handler with all REST routes.
@@ -94,6 +100,7 @@ func (s *RESTServer) Handler() http.Handler {
 	s.registerViewRoutes(mux)
 	s.registerCognitiveRoutes(mux)
 	s.registerAPIKeyRoutes(mux)
+	s.registerQuotaRoutes(mux)
 	s.registerComplianceRoutes(mux)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/audit/verify", s.handleAuditVerify)
 	mux.HandleFunc("GET /v1/namespaces/{ns}/calibration", s.handleGetCalibration)
@@ -117,7 +124,7 @@ func (s *RESTServer) Handler() http.Handler {
 		mux.Handle("POST /graphql", gql)
 	}
 
-	return mux
+	return s.quotas.Middleware(mux)
 }
 
 func (s *RESTServer) handleStats(w http.ResponseWriter, r *http.Request) {
