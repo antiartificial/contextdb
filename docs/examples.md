@@ -525,7 +525,7 @@ consolidation, _ := ns.Consolidate(ctx, client.SleepConsolidateRequest{
 	SimilarityThreshold: 0.75,
 	ArchiveOriginals:    false,
 })
-fmt.Printf("clusters=%d summaries=%d\n", consolidation.ClustersFound, consolidation.SummariesCreated)
+fmt.Printf("episodes=%d clusters=%d\n", consolidation.EvaluatedEpisodes, consolidation.ClustersCreated)
 ```
 
 ## Multi-node Scaled Mode (`ModeScaled`)
