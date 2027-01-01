@@ -24,6 +24,11 @@ type SupervisorConfig struct {
 	KV                    store.KVStore
 	LLM                   extract.Provider
 	Registry              *observe.Registry
+	LeaseCoordinator      *DistributedLeaseCoordinator
+	LeaseOwnerID          string
+	LeaseTTL              time.Duration
+	ShardIndex            int
+	ShardTotal            int
 }
 
 func (c SupervisorConfig) withDefaults() SupervisorConfig {
@@ -82,6 +87,9 @@ func NewSupervisor(
 		if s := strings.TrimSpace(ns); s != "" {
 			cleanNS = append(cleanNS, s)
 		}
+	}
+	if cfg.ShardTotal > 1 {
+		cleanNS = PartitionNamespaces(cleanNS, cfg.ShardIndex, cfg.ShardTotal)
 	}
 	cfg.Namespaces = cleanNS
 
@@ -216,11 +224,37 @@ func (s *Supervisor) startLoop(ctx context.Context, name string, interval time.D
 }
 
 func (s *Supervisor) runLeased(ctx context.Context, worker, ns string, fn func(context.Context, string) error) {
-	var release func() error
-	if leases, ok := s.graph.(store.ReviewLeaseStore); ok {
+	if s.config.LeaseCoordinator != nil {
 		key := "worker:" + worker + ":" + ns
-		var err error
-		release, err = leases.AcquireReviewLease(ctx, key)
+		owner := s.config.LeaseOwnerID
+		if owner == "" {
+			owner = "supervisor"
+		}
+		ttl := s.config.LeaseTTL
+		if ttl <= 0 {
+			ttl = 60 * time.Second
+		}
+		acquired, err := s.config.LeaseCoordinator.Acquire(ctx, key, owner, ttl)
+		if err != nil {
+			if s.errorsTotal != nil {
+				s.errorsTotal.Inc()
+			}
+			s.logger.Warn("distributed worker lease error", "worker", worker, "namespace", ns, "error", err)
+			return
+		}
+		if !acquired {
+			if s.leaseSkippedTotal != nil {
+				s.leaseSkippedTotal.Inc()
+			}
+			s.logger.Debug("distributed worker lease busy; skipping cycle", "worker", worker, "namespace", ns)
+			return
+		}
+		defer func() {
+			_ = s.config.LeaseCoordinator.Release(context.Background(), key, owner)
+		}()
+	} else if leases, ok := s.graph.(store.ReviewLeaseStore); ok {
+		key := "worker:" + worker + ":" + ns
+		release, err := leases.AcquireReviewLease(ctx, key)
 		if errors.Is(err, store.ErrReviewLeaseBusy) {
 			if s.leaseSkippedTotal != nil {
 				s.leaseSkippedTotal.Inc()

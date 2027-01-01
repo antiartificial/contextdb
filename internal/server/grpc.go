@@ -26,13 +26,21 @@ type GRPCService struct {
 	vecs   store.VectorIndex
 	kv     store.KVStore
 	log    store.EventLog
-	broker *EventBroker
+	broker EventBus
 }
 
 // NewGRPCService returns a gRPC service backed by the given DB.
 func NewGRPCService(db *client.DB) *GRPCService {
 	graph, vecs, kv, log := db.Stores()
 	return &GRPCService{db: db, graph: graph, vecs: vecs, kv: kv, log: log, broker: NewEventBroker()}
+}
+
+// WithEventBus attaches a shared or distributed EventBus for WatchEvents streams.
+func (s *GRPCService) WithEventBus(bus EventBus) *GRPCService {
+	if bus != nil {
+		s.broker = bus
+	}
+	return s
 }
 
 // Register registers all RPC methods with the gRPC server.

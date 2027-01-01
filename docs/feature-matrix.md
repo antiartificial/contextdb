@@ -11,7 +11,7 @@ This matrix is the implementation contract for the current codebase. "Introduced
 | Embedded mode | Implemented | v0.1 | `runtime` | `client.ModeEmbedded`, memory stores, Badger persistence |
 | Standard mode | Implemented | v0.1 | `runtime` | Postgres graph/KV/event/vector stores and migrations |
 | Remote mode | Implemented | v0.1 | `runtime` | JSON-over-gRPC remote stores |
-| Scaled mode | Unavailable | v0.2 | `runtime`, `scale` | Reserved configuration; current build rejects it explicitly. Use standard mode. |
+| Scaled mode | Implemented | v2.0.0 | `runtime`, `scale` | Multi-node Postgres + lag-aware read replicas, LISTEN/NOTIFY event bus, external HTTP vector index, and lease-partitioned sharded workers |
 | Score breakdown | Implemented | v0.3 | `inspectability`, `non-breaking` | SDK, REST, gRPC, GraphQL expose weighted score contributions |
 | Write deduplication | Implemented, opt-in | v0.3 | `cost`, `non-breaking` | Content fingerprints skip repeat embedding and touch existing nodes when enabled per request or server |
 | GraphQL search | Implemented | v0.3 | `inspectability`, `product-surface` | `/graphql` search, filters, edge and source resolvers |
@@ -156,5 +156,6 @@ This matrix is the implementation contract for the current codebase. "Introduced
 | Sleep consolidation, entity aliases, NLI & document chunking | Implemented | v1.9.0 | `epistemics`, `ingest` | Episodic-to-semantic sleep consolidation, canonical entity alias registry + GDPR entity erasure expansion, HTTP NLI contradiction classifier, document chunking with citation spans |
 | MCP 2025-03-26, `contextdb shell` REPL & CrewAI/PydanticAI | Implemented | v1.10.0 | `agents`, `cli`, `sdk` | MCP Resources/Prompts/branch/view tools, interactive `contextdb shell` DSL/epistemics REPL, CrewAI and PydanticAI Python adapters |
 | Multi-tenant quotas, SRE observability pack & JSONL corpus eval | Implemented | v1.11.0 | `security`, `observability`, `benchmarks` | KV-backed `/v1/admin/tenants/{id}/quota` + `/usage`, Grafana dashboard + Helm `PrometheusRule`, and `contextdb eval corpus` for external JSONL datasets |
+| Multi-node horizontal scale (Scaled Mode) | Implemented | v2.0.0 | `runtime`, `scale`, `streaming` | Postgres `LISTEN/NOTIFY` distributed event bus, migration `008` declarative partitioning + lag-aware read-replica failover, external HTTP vector index, and lease-partitioned sharded workers |
 
 Post-1.0 roadmap items are tracked in GitHub Milestones rather than in-repo planning documents. See the [Releases](releases/) index.

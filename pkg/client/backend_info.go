@@ -1,5 +1,7 @@
 package client
 
+import "strings"
+
 // BackendInfo describes the effective stores without exposing connection secrets.
 type BackendInfo struct {
 	Mode       Mode   `json:"mode"`
@@ -15,6 +17,12 @@ func (db *DB) Backends() BackendInfo {
 	switch db.opts.Mode {
 	case ModeStandard:
 		return BackendInfo{Mode: ModeStandard, Graph: "postgres", Vector: "pgvector", KV: "postgres", Events: "postgres", Persistent: true}
+	case ModeScaled:
+		vec := "pgvector"
+		if strings.TrimSpace(db.opts.VectorEndpoint) != "" {
+			vec = "http-vector"
+		}
+		return BackendInfo{Mode: ModeScaled, Graph: "postgres", Vector: vec, KV: "postgres", Events: "postgres", Persistent: true}
 	case ModeRemote:
 		return BackendInfo{Mode: ModeRemote, Graph: "remote", Vector: "remote", KV: "remote", Events: "remote"}
 	default:

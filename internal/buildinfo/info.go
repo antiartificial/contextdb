@@ -2,7 +2,7 @@ package buildinfo
 
 const (
 	// Version is the current contextdb release version.
-	Version = "1.11.0"
+	Version = "2.0.0"
 )
 
 type Feature struct {
@@ -34,7 +34,7 @@ func Current(migrations []Migration) Info {
 		Version:          Version,
 		APIVersion:       "v1",
 		DocsVersion:      Version,
-		Compatibility:    "v1.0.0 stable semantic versioning",
+		Compatibility:    "v2.0.0 backward-compatible /v1 API with Scaled Mode",
 		LatestMigration:  latestMigration(migrations),
 		Features:         Features(),
 		Migrations:       migrations,
@@ -163,6 +163,7 @@ func Features() []Feature {
 		{Name: "acquisition-execution-connectors", Status: "stable", Since: "v0.105.0", Description: "Acquisition planner tasks can be previewed and executed through configured search or crawler connectors with source constraints."},
 		{Name: "acquisition-provider-connectors", Status: "stable", Since: "v0.106.0", Description: "The connector server provides OpenAI, xAI, and Anthropic search/crawler adapters for acquisition execution."},
 		{Name: "acquisition-connector-retry-receipts", Status: "stable", Since: "v0.107.0", Description: "Acquisition connector execution records append-only receipts, idempotency keys, retry classification, and retry guidance for transient failures."},
+		{Name: "scaled-mode", Status: "stable", Since: "v2.0.0", Description: "Multi-node Scaled Mode with Postgres LISTEN/NOTIFY distributed event bus, lag-aware read-replica failover, external HTTP vector index, and lease-partitioned sharded workers."},
 	}
 }
 

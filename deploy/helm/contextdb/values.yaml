@@ -47,6 +47,10 @@ config:
   rateLimitRps: 0
   rateLimitBurst: 0
   otlpEndpoint: ""
+  scaled:
+    vectorEndpoint: ""
+    readReplicaMaxLag: "5s"
+    eventBusChannel: "contextdb_events"
   workers:
     enabled: false
     namespaces: ""

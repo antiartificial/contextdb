@@ -24,6 +24,15 @@ data:
   {{- if .Values.config.otlpEndpoint }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otlpEndpoint | quote }}
   {{- end }}
+  {{- if .Values.config.scaled.vectorEndpoint }}
+  CONTEXTDB_VECTOR_ENDPOINT: {{ .Values.config.scaled.vectorEndpoint | quote }}
+  {{- end }}
+  {{- if .Values.config.scaled.readReplicaMaxLag }}
+  CONTEXTDB_READ_REPLICA_MAX_LAG: {{ .Values.config.scaled.readReplicaMaxLag | quote }}
+  {{- end }}
+  {{- if .Values.config.scaled.eventBusChannel }}
+  CONTEXTDB_EVENT_BUS_CHANNEL: {{ .Values.config.scaled.eventBusChannel | quote }}
+  {{- end }}
   {{- if .Values.auth.dynamicApiKeys }}
   CONTEXTDB_DYNAMIC_API_KEYS: "true"
   {{- end }}

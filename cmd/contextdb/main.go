@@ -96,10 +96,15 @@ Commands:
 
 func runServe(args []string) {
 	fs := flag.NewFlagSet("contextdb serve", flag.ExitOnError)
-	mode := fs.String("mode", getenv("CONTEXTDB_MODE", "embedded"), "storage mode (embedded, standard, remote)")
+	mode := fs.String("mode", getenv("CONTEXTDB_MODE", "embedded"), "storage mode (embedded, standard, scaled, remote)")
 	dataDir := fs.String("data-dir", os.Getenv("CONTEXTDB_DATA_DIR"), "BadgerDB data directory for embedded mode")
-	dsn := fs.String("dsn", os.Getenv("CONTEXTDB_DSN"), "Postgres DSN for standard mode")
-	readDSN := fs.String("read-dsn", os.Getenv("CONTEXTDB_READ_DSN"), "optional Postgres read-replica DSN for standard mode")
+	dsn := fs.String("dsn", os.Getenv("CONTEXTDB_DSN"), "Postgres DSN for standard and scaled modes")
+	readDSN := fs.String("read-dsn", os.Getenv("CONTEXTDB_READ_DSN"), "optional Postgres read-replica DSN for standard and scaled modes")
+	readReplicaMaxLag := fs.Duration("read-replica-max-lag", parseEnvDuration("CONTEXTDB_READ_REPLICA_MAX_LAG", 0), "maximum tolerated read-replica replication lag before primary fallback")
+	vectorEndpoint := fs.String("vector-endpoint", os.Getenv("CONTEXTDB_VECTOR_ENDPOINT"), "optional external HTTP vector index endpoint for scaled mode")
+	vectorAPIKey := fs.String("vector-api-key", os.Getenv("CONTEXTDB_VECTOR_API_KEY"), "optional bearer token for external HTTP vector index")
+	eventBusDSN := fs.String("event-bus-dsn", os.Getenv("CONTEXTDB_EVENT_BUS_DSN"), "optional Postgres DSN for LISTEN/NOTIFY cross-node event fan-out (defaults to --dsn in scaled mode)")
+	eventBusChannel := fs.String("event-bus-channel", getenv("CONTEXTDB_EVENT_BUS_CHANNEL", "contextdb_events"), "Postgres LISTEN/NOTIFY channel for distributed event fan-out")
 	rerankerURL := fs.String("reranker-url", os.Getenv("CONTEXTDB_RERANKER_URL"), "optional HTTP reranker endpoint URL (Cohere/Jina/Voyage/local)")
 	rerankerModel := fs.String("reranker-model", getenv("CONTEXTDB_RERANKER_MODEL", "rerank-v3.5"), "HTTP reranker model name")
 	rerankerAPIKey := fs.String("reranker-api-key", os.Getenv("CONTEXTDB_RERANKER_API_KEY"), "optional HTTP reranker bearer API key")
@@ -173,6 +178,8 @@ func runServe(args []string) {
 	recallInterval := fs.Duration("recall-interval", parseEnvDuration("CONTEXTDB_RECALL_INTERVAL", 1*time.Hour), "background SM-2 recall interval (negative disables)")
 	compactionInterval := fs.Duration("compaction-interval", parseEnvDuration("CONTEXTDB_COMPACTION_INTERVAL", 5*time.Minute), "background RAPTOR compaction interval (negative disables)")
 	calibrationInterval := fs.Duration("calibration-interval", parseEnvDuration("CONTEXTDB_CALIBRATION_INTERVAL", 1*time.Hour), "background Platt calibration interval (negative disables)")
+	workerShardIndex := fs.Int("worker-shard-index", parseEnvInt("CONTEXTDB_WORKER_SHARD_INDEX", 0), "zero-based shard index for lease-partitioned background workers")
+	workerShardTotal := fs.Int("worker-shard-total", parseEnvInt("CONTEXTDB_WORKER_SHARD_TOTAL", 1), "total worker shards for namespace partitioning")
 
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
@@ -276,6 +283,9 @@ func runServe(args []string) {
 		DataDir:                 *dataDir,
 		DSN:                     *dsn,
 		ReadDSN:                 *readDSN,
+		ReadReplicaMaxLag:       *readReplicaMaxLag,
+		VectorEndpoint:          *vectorEndpoint,
+		VectorAPIKey:            *vectorAPIKey,
 		Addr:                    *remoteAddr,
 		AuthToken:               *remoteToken,
 		MaxOpenConns:            *maxOpenConns,
@@ -304,14 +314,21 @@ func runServe(args []string) {
 			RecallInterval:        *recallInterval,
 			CompactionInterval:    *compactionInterval,
 			CalibrationInterval:   *calibrationInterval,
+			ShardIndex:            *workerShardIndex,
+			ShardTotal:            *workerShardTotal,
 		}
 	}
 
+	resolvedEventBusDSN := strings.TrimSpace(*eventBusDSN)
+	if resolvedEventBusDSN == "" && client.Mode(*mode) == client.ModeScaled {
+		resolvedEventBusDSN = strings.TrimSpace(*dsn)
+	}
+
 	if err := runServerLifecycle(opts, server.Config{
-		GRPCAddr:    *grpcAddr,
-		RESTAddr:    *restAddr,
-		ObserveAddr: *obsAddr,
-		AuthTokens:  *authTokens,
+		GRPCAddr:        *grpcAddr,
+		RESTAddr:        *restAddr,
+		ObserveAddr:     *obsAddr,
+		AuthTokens:      *authTokens,
 		OIDC: server.OIDCConfig{
 			Issuer:           *oidcIssuer,
 			Audience:         *oidcAudience,
@@ -319,15 +336,17 @@ func runServe(args []string) {
 			TenantClaim:      *oidcTenantClaim,
 			PermissionsClaim: *oidcPermsClaim,
 		},
-		DynamicAPIKeys: *dynamicAPIKeys,
-		GDPRSigningKey: *gdprSigningKey,
-		TLSCertFile:    *tlsCert,
-		TLSKeyFile:     *tlsKey,
-		CORSOrigins:    splitComma(*corsOrigins),
-		MaxBodyBytes:   *maxBodyBytes,
-		RateLimitRPS:   *rateLimitRPS,
-		RateLimitBurst: *rateLimitBurst,
-		OTLPEndpoint:   *otlpEndpoint,
+		DynamicAPIKeys:  *dynamicAPIKeys,
+		GDPRSigningKey:  *gdprSigningKey,
+		TLSCertFile:     *tlsCert,
+		TLSKeyFile:      *tlsKey,
+		CORSOrigins:     splitComma(*corsOrigins),
+		MaxBodyBytes:    *maxBodyBytes,
+		RateLimitRPS:    *rateLimitRPS,
+		RateLimitBurst:  *rateLimitBurst,
+		OTLPEndpoint:    *otlpEndpoint,
+		EventBusDSN:     resolvedEventBusDSN,
+		EventBusChannel: *eventBusChannel,
 	}, workerCfg, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
@@ -352,6 +371,11 @@ func runServerLifecycle(opts client.Options, cfg server.Config, workerCfg *compa
 		sc := *workerCfg
 		sc.KV = kv
 		sc.Registry = db.Registry()
+		if opts.Mode == client.ModeScaled || sc.ShardTotal > 1 {
+			host, _ := os.Hostname()
+			sc.LeaseCoordinator = compact.NewDistributedLeaseCoordinator(kv)
+			sc.LeaseOwnerID = fmt.Sprintf("%s-%d", host, os.Getpid())
+		}
 		sup = compact.NewSupervisor(graph, vecs, evlog, sc, logger)
 		sup.Start(context.Background())
 		logger.Info("background workers started", "namespaces", sc.Namespaces)

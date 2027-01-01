@@ -6,6 +6,7 @@ import (
 	"github.com/antiartificial/contextdb/internal/core"
 	"github.com/antiartificial/contextdb/internal/ingest"
 	"github.com/antiartificial/contextdb/internal/namespace"
+	"github.com/antiartificial/contextdb/internal/store"
 	"github.com/antiartificial/contextdb/pkg/client"
 	"github.com/google/uuid"
 	"net/http"
@@ -61,6 +62,20 @@ func (s *RESTServer) handleWrite(w http.ResponseWriter, r *http.Request) {
 	conflictIDs := make([]string, len(result.ConflictIDs))
 	for i, id := range result.ConflictIDs {
 		conflictIDs[i] = id.String()
+	}
+
+	if result.Admitted && s.broker != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"node_id":   result.NodeID.String(),
+			"source_id": req.SourceID,
+		})
+		_ = s.broker.PublishEvent(r.Context(), store.Event{
+			ID:        uuid.New(),
+			Namespace: ns,
+			Type:      store.EventNodeUpsert,
+			Payload:   payload,
+			TxTime:    time.Now().UTC(),
+		})
 	}
 
 	writeJSON(w, http.StatusOK, writeResponse{

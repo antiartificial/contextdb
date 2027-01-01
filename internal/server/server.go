@@ -39,9 +39,11 @@ type Config struct {
 	TLSKeyFile     string
 	CORSOrigins    []string
 	MaxBodyBytes   int64
-	RateLimitRPS   float64
-	RateLimitBurst int
-	OTLPEndpoint   string
+	RateLimitRPS    float64
+	RateLimitBurst  int
+	OTLPEndpoint    string
+	EventBusDSN     string
+	EventBusChannel string
 }
 
 func (c Config) withDefaults() Config {
@@ -72,6 +74,7 @@ type Server struct {
 	restServer *http.Server
 	obsServer  *http.Server
 	tracer     *observe.Tracer
+	eventBus   EventBus
 }
 
 // New creates a new Server.
@@ -150,6 +153,24 @@ func (s *Server) Start() error {
 		}
 	}
 
+	// Shared event bus (Postgres LISTEN/NOTIFY when EventBusDSN is configured)
+	var bus EventBus = NewEventBroker()
+	if dsn := strings.TrimSpace(s.config.EventBusDSN); dsn != "" {
+		pgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		pgBus, err := NewPostgresEventBus(pgCtx, dsn, s.config.EventBusChannel, s.logger)
+		cancel()
+		if err != nil {
+			_ = grpcLis.Close()
+			_ = restLis.Close()
+			if obsLis != nil {
+				_ = obsLis.Close()
+			}
+			return fmt.Errorf("configure event bus: %w", err)
+		}
+		bus = pgBus
+	}
+	s.eventBus = bus
+
 	// gRPC server
 	grpcOpts = append(grpcOpts,
 		grpc.ChainUnaryInterceptor(s.auth.GRPCInterceptor(), TenantInterceptor()),
@@ -157,7 +178,7 @@ func (s *Server) Start() error {
 		FormatGRPCCodec(),
 	)
 	s.grpcServer = grpc.NewServer(grpcOpts...)
-	grpcSvc := NewGRPCService(s.db)
+	grpcSvc := NewGRPCService(s.db).WithEventBus(s.eventBus)
 	grpcSvc.Register(s.grpcServer)
 
 	go func() {
@@ -170,7 +191,7 @@ func (s *Server) Start() error {
 	// REST server
 	s.tracer = observe.NewTracer(s.config.OTLPEndpoint, "contextdb")
 	limiter := NewTenantRateLimiter(s.config.RateLimitRPS, s.config.RateLimitBurst, s.reg)
-	restSvc := NewRESTServer(s.db).WithGDPRSigningKey(s.config.GDPRSigningKey)
+	restSvc := NewRESTServer(s.db).WithGDPRSigningKey(s.config.GDPRSigningKey).WithEventBus(s.eventBus)
 	restHandler := httpMetricsMiddleware(s.reg,
 		corsMiddleware(s.config.CORSOrigins,
 			maxBodyBytesMiddleware(s.config.MaxBodyBytes,
@@ -325,6 +346,9 @@ func (s *Server) Stop() {
 		if s.obsServer != nil {
 			_ = s.obsServer.Close()
 		}
+	}
+	if s.eventBus != nil {
+		_ = s.eventBus.Close()
 	}
 	if s.tracer != nil {
 		s.tracer.Shutdown(ctx)

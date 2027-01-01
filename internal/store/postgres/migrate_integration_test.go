@@ -258,4 +258,17 @@ func TestPostgresVectorSearchUsesPGVectorAndIntentIndexes(t *testing.T) {
 	if err != nil || len(intentEvs) != 2 {
 		t.Fatalf("expected 2 WriteIntentEvents, got %d err=%v", len(intentEvs), err)
 	}
+
+	// Verify migration 008 partitioned tables and replica lag probe function.
+	if v < 8 {
+		t.Fatalf("expected migration version >= 8, got %d", v)
+	}
+	var partName string
+	if err := pool.QueryRow(ctx, `SELECT contextdb_ensure_events_partition(now())`).Scan(&partName); err != nil || !strings.HasPrefix(partName, "events_partitioned_") {
+		t.Fatalf("contextdb_ensure_events_partition failed: %q err=%v", partName, err)
+	}
+	probe := NewReplicaLagProbe(pool)
+	if lag, err := probe(ctx); err != nil || lag != 0 {
+		t.Fatalf("expected primary replica lag=0, got %v err=%v", lag, err)
+	}
 }
