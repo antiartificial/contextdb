@@ -13,17 +13,20 @@ graph TB
     subgraph Clients
         SDK[Go SDK<br/>pkg/client + pkg/advanced]
         GRPC[gRPC Client<br/>:7700]
-        REST[REST + GraphQL<br/>:7701]
-        PYSDK[Python SDK]
-        TSSDK[TypeScript SDK]
+        REST[REST + GraphQL + SSE<br/>:7701]
+        MCP[MCP 2025-03-26<br/>stdio / HTTP]
+        PYSDK[Python SDK + Adapters]
+        TSSDK[TypeScript SDK + Adapters]
     end
 
     subgraph Server & Security Layer
         GS[gRPC Server]
         RS[REST + GraphQL Server]
-        AUTH[TokenRegistry RBAC<br/>+ Tenant Isolation]
+        MS[MCP Server]
+        AUTH[RBAC + OIDC/JWKS<br/>+ API Keys + Tenant Quotas]
+        BUS[EventBus<br/>In-Memory / Postgres LISTEN-NOTIFY]
         SSRF[Outbound SSRF Guard<br/>internal/outbound]
-        ADM[Admin UI :7702]
+        ADM[Svelte 5 Admin UI :7702]
     end
 
     subgraph Core
@@ -50,7 +53,8 @@ graph TB
     subgraph Backends
         MEM[Memory<br/>In-process]
         BAD[BadgerDB + HNSW<br/>Embedded]
-        PG[Postgres + pgvector<br/>Standard]
+        PG[Postgres + pgvector<br/>Standard & Scaled + Lag-Aware Replicas]
+        HV[HTTPVectorIndex<br/>External Vector Offload]
     end
 
     subgraph Observe & Ops
@@ -63,6 +67,8 @@ graph TB
     SDK --> NS
     GRPC --> GS --> AUTH --> NS
     REST --> RS --> AUTH --> NS
+    MCP --> MS --> NS
+    RS --> BUS
     ADM --> AUTH
     PYSDK --> RS
     TSSDK --> RS
@@ -84,6 +90,7 @@ graph TB
     GI & VI & KV & EL --> MEM
     GI & VI & KV & EL --> BAD
     GI & VI & KV & EL --> PG
+    VI --> HV
     DOC --> RS & HL
 
     style SDK fill:#4a9eff,stroke:#333,color:#fff
@@ -96,17 +103,20 @@ graph TB
 ## Layer responsibilities
 
 ### Client layer (`pkg/client`, `pkg/advanced`)
-- `DB`: connection handle, analogous to `sql.DB`
-- `NamespaceHandle`: scoped read, write, feedback, review, acquisition, and snapshot operations
-- Three modes: embedded (in-memory or BadgerDB), standard (Postgres + pgvector), and remote (gRPC)
+- `DB`: connection handle, analogous to `sql.DB`, plus `DB.Branch` and `DB.View`
+- `NamespaceHandle`: scoped read, write, feedback, review, acquisition, consolidation, entity alias, document chunking, governance policy, and snapshot operations
+- Four runtime modes: `embedded` (in-memory or BadgerDB), `standard` (Postgres + pgvector), `scaled` (multi-node Postgres with lag-aware read replicas, `LISTEN/NOTIFY` event bus, external HTTP vector offloading, and lease-partitioned sharded workers), and `remote` (gRPC)
 - `pkg/advanced`: public re-exports for embedders and Pipe/CQL query DSL parsers
 
-### Server & security layer (`internal/server`, `internal/outbound`)
-- gRPC server on `:7700` with JSON codec and unary/stream auth interceptors
-- REST and GraphQL server on `:7701` with Go 1.22+ routing patterns, request size limits, timeouts, CORS allowlist, and HTTP Prometheus metrics
-- Exact-match `TokenRegistry` RBAC (`tenant:permissions:secret`) with strict tenant isolation across REST, GraphQL, gRPC, and Admin APIs
+### Server, MCP, & security layer (`internal/server`, `internal/mcp`, `internal/outbound`)
+- gRPC server on `:7700` with JSON codec, `WatchEvents` streaming, and unary/stream auth interceptors
+- REST and GraphQL server on `:7701` with Go 1.22+ routing patterns, SSE `/events/stream`, request size limits, timeouts, CORS allowlist, and HTTP Prometheus metrics
+- Native MCP `2025-03-26` server (`internal/mcp`) exposing Tools, `contextdb://{ns}/*` Resources, and Prompts over `stdio` and Streamable HTTP
+- Authentication, authorization, and metering: static `TokenRegistry` RBAC (`tenant:permissions:secret`), zero-dep OIDC/JWKS JWT verification, rotatable KV-backed dynamic API keys (`/v1/admin/keys`), and per-tenant QPS/storage quotas (`/v1/admin/tenants/{id}/quota`)
+- Envelope encryption (`store.EncryptedGraphStore`) with local, HashiCorp Vault, AWS KMS, and GCP KMS providers plus online DEK rotation (`/v1/admin/kms/rotate`)
+- Distributed `EventBus` (`NewPostgresEventBus` over `LISTEN/NOTIFY`) fanning out live SSE and gRPC belief events across stateless replicas
 - Dial-time SSRF protection (`internal/outbound`) blocking private, loopback, link-local, and cloud metadata IPs on webhook and connector calls
-- Observe server on `:7702` with Prometheus `/metrics`, pprof, `/healthz`, `/readyz` (live backend `Ping`), and the embedded Admin UI
+- Observe server on `:7702` with Prometheus `/metrics`, OTLP tracing export, pprof, `/healthz`, `/readyz` (live backend `Ping`), and the embedded Svelte 5 Admin UI
 
 ### Embedding (`internal/embedding`)
 - Auto-embeds text when `Options.Embedder` is configured
@@ -145,41 +155,44 @@ graph TB
 
 ### Backends
 - **Memory**: in-process maps and slices, zero dependencies
-- **BadgerDB + HNSW**: embedded persistent storage with periodic value-log GC, single binary
-- **Postgres + pgvector**: production backend with recursive CTE graph traversal, `pg_trgm` lexical search, `<=>` vector search, and transactional advisory migration locks
+- **BadgerDB + HNSW**: embedded persistent storage with lexical inverted index, optional int8 vector quantization, and periodic value-log GC in a single binary
+- **Postgres + pgvector**: production backend (migrations `001`-`008`) with recursive CTE graph traversal, `pg_trgm` + BM25 lexical search, `<=>` HNSW vector search, declarative event partitioning, lag-aware read-replica failover (`ReplicaLagAwareGraphStore` / `ReplicaLagAwareVectorIndex`), and transactional advisory locks
+- **HTTPVectorIndex**: pluggable external HTTP vector adapter for offloading high-cardinality ANN search in `ModeScaled`
 
 ## Project layout
 
 ```
 contextdb/
 ├── api/                     # OpenAPI 3.1 spec and gRPC protobuf contract
-├── cmd/contextdb/           # server and CLI entrypoint
+├── cmd/contextdb/           # server and CLI entrypoint (serve, mcp, shell, doctor, snapshot, eval, worker, repair)
 ├── internal/
-│   ├── core/                # domain types: Node, Edge, Source, ScoreParams
-│   ├── store/               # store interfaces
+│   ├── core/                # domain types: Node, Edge, Source, ScoreParams, EntityAliasStore, GovernancePolicy
+│   ├── store/               # store interfaces, KMS encryption wrapper, lag-aware replica router, HTTPVectorIndex
 │   │   ├── memory/          # in-process backend
-│   │   ├── badger/          # BadgerDB + HNSW backend
-│   │   ├── postgres/        # Postgres + pgvector backend
+│   │   ├── badger/          # BadgerDB + HNSW (optional int8) backend
+│   │   ├── postgres/        # Postgres + pgvector + partitioned events backend
 │   │   └── remote/          # gRPC remote store client
 │   ├── embedding/           # auto-embedding pipeline and LRU cache
-│   ├── extract/             # LLM entity/relation extraction
-│   ├── ingest/              # write path: admission, conflict detection, credibility, recovery
-│   ├── compact/             # RAPTOR compaction, consolidation, SM-2 recall, GDPR erasure
-│   ├── retrieval/           # read path: fusion, lexical search, scoring, reranking, token budgets
+│   ├── extract/             # LLM entity/relation extraction and document chunking
+│   ├── ingest/              # write path: admission, semantic/NLI conflict detection, credibility, recovery
+│   ├── compact/             # RAPTOR compaction, sleep consolidation, SM-2 recall, signed GDPR erasure, sharded leases
+│   ├── retrieval/           # read path: fusion, BM25 lexical search, scoring, HTTP reranking, token budgets
 │   ├── dsl/                 # Pipe and CQL query parsers
-│   ├── server/              # gRPC + REST + GraphQL + RBAC + HTTP metrics
+│   ├── server/              # gRPC + REST + GraphQL + RBAC/OIDC + API keys + tenant quotas + EventBus
+│   ├── mcp/                 # native MCP 2025-03-26 JSON-RPC server (Tools, Resources, Prompts)
+│   ├── evalcorpus/          # external JSONL corpus evaluator
 │   ├── outbound/            # SSRF-safe outbound HTTP client and URL allowlists
-│   ├── doctor/              # health, readiness, migration, and backup checks
-│   ├── admin/               # embedded Svelte admin dashboard UI
-│   ├── snapshot/            # NDJSON export/import
+│   ├── doctor/              # health, readiness, migration, backup, and store-consistency checks
+│   ├── admin/               # embedded Svelte 5 admin dashboard UI
+│   ├── snapshot/            # NDJSON export/import with incremental deltas and manifests
 │   ├── namespace/           # mode presets and config
-│   └── observe/             # Prometheus metrics, pprof, /healthz, /readyz
+│   └── observe/             # Prometheus metrics, OTLP tracing, pprof, /healthz, /readyz
 ├── pkg/
-│   ├── client/              # Go SDK
+│   ├── client/              # Go SDK (namespaces, branches, virtual views, governance)
 │   └── advanced/            # embedder and DSL re-exports
 ├── sdk/
-│   ├── python/              # Python SDK (sync + async)
-│   └── typescript/          # TypeScript SDK (ESM)
-├── deploy/helm/contextdb/   # Helm chart
-└── bench/                   # benchmarks and sourced evals
+│   ├── python/              # Python SDK (sync + async + framework adapters)
+│   └── typescript/          # TypeScript SDK (ESM + framework adapters)
+├── deploy/                  # Helm chart and Grafana SRE dashboard
+└── bench/                   # standardized LongMemEval/LoCoMo/Contradiction-Stress, sourced, and adversarial suites
 ```

@@ -179,8 +179,36 @@ db.stats()  # server statistics dict
 
 ## Authentication
 
-Pass a Bearer token directly via the `token` parameter:
+Pass a static Bearer token or dynamic API key via `token`, or pass a callable `token_provider` for short-lived OIDC JWTs:
 
 ```python
 db = ContextDB("http://localhost:7701", token="acme-corp:write:sk-secret")
+db_oidc = ContextDB("http://localhost:7701", token_provider=lambda: fetch_oidc_jwt())
+```
+
+## Branches, Virtual Views, Cognitive Workflows, and Adapters
+
+Both `ContextDB` and `AsyncContextDB` expose staged branches, virtual read views, sleep consolidation, entity aliases, document chunking, governance policies, API keys, and framework adapters:
+
+```python
+# Weighted cross-namespace virtual read view
+view_hits = db.retrieve_view(
+    layers=[{"namespace": "my-app", "weight": 1.0}, {"namespace": "org-docs", "weight": 0.8}],
+    text="deploy policy",
+    max_tokens=200,
+)
+
+# Staged memory branch with quorum promotion
+ns.branch_write("exp-1", content="Canary stage lasts 10 minutes", source_id="agent:sre", confidence=0.9)
+ns.branch_endorse("exp-1", agent_id="agent:reviewer", note="confirmed in rollout spec")
+ns.branch_promote("exp-1", required_quorum=1, actor="agent:release")
+
+# Framework memory adapters (LangGraph, LlamaIndex, CrewAI, PydanticAI)
+from contextdb.adapters import (
+    ContextDBCrewAIMemory,
+    ContextDBLangGraphStore,
+    ContextDBLlamaIndexMemory,
+    ContextDBLlamaIndexRetriever,
+    ContextDBPydanticAIMemory,
+)
 ```

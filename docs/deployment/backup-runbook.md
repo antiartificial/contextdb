@@ -58,7 +58,7 @@ When `--manifest` is set, export writes a checksummed JSON sidecar next to the b
   "backup_bytes": 12345,
   "checksum_sha256": "...",
   "created_at": "2027-01-01T03:15:00Z",
-  "contextdb_version": "3.0.0",
+  "contextdb_version": "3.0.1",
   "backup_marker": "/var/lib/contextdb/.last-backup",
   "records": {
     "lines": 42,

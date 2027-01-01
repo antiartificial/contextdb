@@ -10,7 +10,7 @@ Get contextdb running in under a minute.
 
 ```bash
 # Go library
-go get github.com/antiartificial/contextdb@v1.1.0
+go get github.com/antiartificial/contextdb@latest
 
 # Homebrew CLI (macOS / Linux)
 brew install antiartificial/tap/contextdb
@@ -22,7 +22,7 @@ pip install contextdb
 npm install contextdb
 
 # Docker image
-docker pull ghcr.io/antiartificial/contextdb:1.1.0
+docker pull ghcr.io/antiartificial/contextdb:3.0.1
 ```
 
 ## Embedded mode (zero dependencies)
@@ -106,27 +106,42 @@ db, err := client.Open(client.Options{
 })
 ```
 
-contextdb runs migrations automatically on first connection.
+contextdb runs migrations automatically on first connection. For multi-node horizontal deployments with lag-aware read replicas, `LISTEN/NOTIFY` distributed event fan-out, and optional external HTTP vector indexing, use `client.ModeScaled`:
 
-## Server mode
+```go
+db, err := client.Open(client.Options{
+    Mode:              client.ModeScaled,
+    DSN:               "postgres://user:pass@primary:5432/contextdb?sslmode=require",
+    ReadDSN:           "postgres://user:pass@replica:5432/contextdb?sslmode=require",
+    ReadReplicaMaxLag: 5 * time.Second,
+})
+```
 
-Run contextdb as a standalone server:
+## Server, REPL, and MCP
+
+Run contextdb as a standalone server, open an interactive DSL shell, or expose it to coding agents over MCP:
 
 ```bash
-# Build and run
+# Build and run the HTTP/gRPC/Admin server
 make run
 
 # Or with Docker Compose (includes Postgres)
 docker compose up --build
+
+# Interactive Pipe/CQL and epistemics REPL
+contextdb shell --data-dir /tmp/contextdb-data --namespace my-app
+
+# Native MCP 2025-03-26 server over stdio
+contextdb mcp serve --data-dir /tmp/contextdb-data
 ```
 
 The server exposes three ports:
 
 | Port | Protocol | Purpose |
 |:-----|:---------|:--------|
-| 7700 | gRPC | Primary API (JSON codec) |
-| 7701 | HTTP | REST API and GraphQL at `/graphql` |
-| 7702 | HTTP | Metrics, pprof, health |
+| 7700 | gRPC | Primary API (JSON codec) and `WatchEvents` stream |
+| 7701 | HTTP | REST `/v1` API, SSE `/events/stream`, and GraphQL at `/graphql` |
+| 7702 | HTTP | Embedded Svelte 5 Admin UI at `/admin/`, Prometheus `/metrics`, pprof, `/healthz`, `/readyz` |
 
 Health check:
 

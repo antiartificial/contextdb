@@ -30,7 +30,7 @@ features:
 ---
 
 ::: tip Current release
-contextdb `v1.0.0` provides a stable API contract across Go, REST `/v1`, GraphQL, JSON-over-gRPC, Python, and TypeScript ESM with embedded BadgerDB and PostgreSQL + pgvector backends.
+contextdb `v3.0.1` provides a lean, stable `/v1` contract across Go, REST, GraphQL, JSON-over-gRPC, MCP `2025-03-26`, Python, and TypeScript ESM across embedded BadgerDB, PostgreSQL + pgvector, and multi-node Scaled Mode.
 :::
 
 <div class="stat-row">
@@ -47,7 +47,7 @@ contextdb `v1.0.0` provides a stable API contract across Go, REST `/v1`, GraphQL
     <span class="stat-label">namespace modes</span>
   </div>
   <div class="stat-box">
-    <span class="stat-value">3</span>
+    <span class="stat-value">4</span>
     <span class="stat-label">supported runtime modes</span>
   </div>
 </div>
@@ -115,9 +115,10 @@ graph LR
     end
 
     subgraph Server & Security
-        AUTH[Bearer RBAC + Tenant Isolation]
+        AUTH[RBAC + OIDC/JWKS + Tenant Quotas]
         GRPC[gRPC :7700]
         REST[REST + GraphQL :7701]
+        MCP[MCP 2025-03-26 stdio / HTTP]
         OBS[Observe + Admin UI :7702]
         SSRF[Outbound SSRF Guard]
     end
@@ -140,6 +141,7 @@ graph LR
     TS --> REST
     GRPC --> AUTH
     REST --> AUTH
+    MCP --> AUTH
     OBS --> AUTH
     AUTH --> EMB
     EMB --> ING
@@ -174,8 +176,9 @@ All weights are normalised at query time. You supply `alpha` (decay rate) and th
 
 | Mode | Backend | Use case |
 |:-----|:--------|:---------|
-| **Embedded** | In-memory or BadgerDB | Development, testing, sidecars, CLIs |
-| **Standard** | Postgres + pgvector | Production single-node and multi-replica deployments |
+| **Embedded** | In-memory or BadgerDB + HNSW | Development, testing, sidecars, CLIs, local MCP |
+| **Standard** | Postgres + pgvector | Production single-node and shared-DB deployments |
+| **Scaled** | Multi-node Postgres + lag-aware replicas + `LISTEN/NOTIFY` + HTTP vector index | High-throughput horizontal scale with lease-partitioned sharded workers |
 | **Remote** | gRPC to contextdb server | Microservices, multi-language clients |
 
 ## Namespace modes
@@ -194,22 +197,23 @@ All weights are normalised at query time. You supply `alpha` (decay rate) and th
 | [Auto-embedding](architecture/embedding) | Text automatically embedded via OpenAI, local, or custom providers with LRU cache |
 | [Conflict detection](concepts/conflict-detection) | Near-duplicate scan, contradiction tracking, `contradicts` edges |
 | [Credibility learning](concepts/credibility) | Bayesian source trust updates based on validation/refutation |
-| [Reranking](architecture/read-path) | Optional LLM cross-encoder reranking after fusion |
-| [AI verification and ranking](concepts/ai-verification-and-ranking) | End-to-end guide for acquisition dry-runs, provider connectors, retries, receipts, reranking, explain-rank, and dashboard debugging |
+| [Reranking](architecture/read-path) | Optional HTTP or LLM cross-encoder reranking after BM25 + vector fusion |
+| [AI verification and ranking](concepts/ai-verification-and-ranking) | End-to-end guide for acquisition dry-runs, source-constrained HTTP connectors, retries, receipts, reranking, explain-rank, and dashboard debugging |
 | [Score breakdown](api/rest#retrieve) | Weighted similarity, confidence, recency, and utility contributions per result |
 | [Explain-rank](api/rest#explain-rank) | Compare two nodes and inspect factor deltas that explain the ranking difference |
+| [MCP Server](api/mcp) | Native MCP `2025-03-26` server over `stdio` and Streamable HTTP with Tools, Resources, and Prompts |
 | [GraphQL API](api/graphql) | Graph-shaped search, filters, edges, sources, feedback mutations, narratives, and gaps |
 | [Label filtering](api/go-sdk) | Filter retrieval by node labels |
 | [Feedback APIs](api/rest#feedback) | Validate, refute, mark useful, and mark stale across SDK, REST, gRPC, and GraphQL |
 | [Claim review queue](api/rest#claim-review-queue) | Ranked operator tasks with durable workflow decisions and escalation metadata |
-| [Background workers](architecture/background-workers) | Memory consolidation and active recall |
-| [RBAC](concepts/rbac) | Token-based read/write/admin permissions per tenant |
-| [Snapshot/restore](api/go-sdk#export--import) | NDJSON namespace export and import |
-| [Backup runbook](deployment/backup-runbook) | Scheduled export, artifact manifest verification, restore rehearsal, promotion receipts, receipt verification, lifecycle summary verification, retention reporting, delete-plan output, manifest indexes, verification, diffs, metadata publish, backup marker, and doctor verification |
-| [Python SDK](api/python-sdk) | Sync and async REST client for Python applications |
-| [TypeScript SDK](api/typescript-sdk) | ESM REST client for TypeScript/Node.js applications |
-| [Benchmarks](benchmarks) | MTEB, adversarial, LongMemEval, sourced evals, fitness suite |
-| [Admin UI](api/rest#admin-ui) | Metrics, operations workflows, ranking evaluation, and belief debugger on observe port |
+| [Background workers](architecture/background-workers) | Sleep consolidation, RAPTOR compaction, SM-2 active recall, and Platt calibration |
+| [RBAC & Enterprise Auth](concepts/rbac) | Token RBAC, zero-dep OIDC/JWKS, dynamic API keys, and per-tenant storage/QPS quotas |
+| [Snapshot/restore](api/go-sdk#export--import) | NDJSON namespace export and import with incremental `--since` deltas and S3/GCS URLs |
+| [Backup runbook](deployment/backup-runbook) | Scheduled export, checksummed manifest verification, dry-run restore preview, backup markers, and `contextdb doctor` checks |
+| [Python SDK](api/python-sdk) | Sync and async REST client plus LangGraph, LlamaIndex, CrewAI, and PydanticAI adapters |
+| [TypeScript SDK](api/typescript-sdk) | ESM REST client plus Vercel AI SDK and OpenAI Agents adapters |
+| [Benchmarks](benchmarks) | Standardized LongMemEval, LoCoMo, Contradiction-Stress, sourced quality, adversarial, and `contextdb eval corpus` suites |
+| [Admin UI](api/rest#admin-ui) | Svelte 5 dashboard with live SSE belief stream, API keys, ranking evaluation, graph explorer, DSL workbench, and belief debugger |
 
 ## Epistemics layer
 
@@ -217,17 +221,20 @@ Features that make AI memory auditable and trustworthy:
 
 | Feature | Description |
 |:--------|:------------|
+| [Staged memory branches](examples#staged-memory-branches-and-quorum-promotion) | Isolated multi-agent branch overlays with conflict guards and deduplicated quorum endorsements |
+| [Virtual read views](examples#weighted-cross-namespace-virtual-read-views) | Weighted cross-namespace retrieval views across Go, REST, MCP, Python, and TypeScript |
+| [Sleep consolidation & entity aliases](examples#sleep-consolidation-and-canonical-entity-aliases) | Episodic-to-semantic sleep consolidation and canonical entity alias resolution |
 | [Belief reconciliation](concepts/epistemics#belief-reconciliation) | Structured disagreements between agents with evidence chains |
 | [Narrative retrieval](concepts/epistemics#narrative-retrieval) | "Walk me through what you know about X and why" with full citations |
 | [Knowledge gap detection](concepts/epistemics#knowledge-gap-detection) | "What don't I know?" Sparse region detection with acquisition suggestions |
-| [Knowledge acquisition planner](api/rest#knowledge-acquisition-plan) | Prioritized research, crawl, verification, and refresh tasks from gaps and weak claims, with dry-run-first connector execution and provider adapters |
+| [Knowledge acquisition planner](api/rest#knowledge-acquisition-plan) | Prioritized research, crawl, verification, and refresh tasks from gaps and weak claims with dry-run-first connector execution |
 | [Calibration](concepts/epistemics#calibration) | Brier score, ECE, Platt scaling. Confidence becomes calibrated probability |
-| [GDPR erasure](concepts/epistemics#gdpr-erasure) | Audit-trailed right-to-erasure across graph, vectors, KV, and event log |
+| [GDPR erasure](concepts/epistemics#gdpr-erasure) | Audit-trailed right-to-erasure with Ed25519 certificates and JWKS verification |
 | [Interference detection](concepts/epistemics#interference-detection) | Low-credibility sources can't erode well-established claims |
-| [Token-budgeted retrieval](examples#multi-replica-postgres-with-token-budgeted-retrieval) | Pack top results within a `max_tokens` context window with exact token accounting |
+| [Token-budgeted retrieval](examples#rag-pipeline-document-retrieval) | Pack top results within a `max_tokens` context window with exact token accounting |
 | [Cascade retraction](examples#cascade-retraction-when-a-source-claim-is-wrong) | Non-destructive "I take this back" that cascades through derived claims |
 | [Active learning](concepts/epistemics#active-learning) | System recommends what information to acquire next |
-| [Query DSL](api/dsl) | Pipe syntax and CQL with temporal, graph, and weight clauses |
+| [Query DSL](api/dsl) | Pipe syntax and CQL with temporal, graph, and weight clauses (plus `contextdb shell`) |
 
 ---
 

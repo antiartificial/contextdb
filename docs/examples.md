@@ -441,3 +441,115 @@ curl "http://localhost:7702/admin/api/timetravel?ns=facts&asof=2024-06-01"
 # What changed between two dates?
 curl "http://localhost:7702/admin/api/diff?ns=facts&from=2024-06-01&to=2024-06-15"
 ```
+
+## Staged memory branches and quorum promotion
+
+Isolate speculative multi-agent writes on a branch overlay, inspect conflicts against the base namespace, collect peer endorsements, and promote atomically once quorum is met.
+
+```go
+base := db.Namespace("prod-runbook", client.NSModeBeliefSystem)
+branch := base.Branch("agent-incident-42")
+
+// Stage a finding without mutating prod-runbook
+_, _ = branch.Write(ctx, client.WriteRequest{
+	Content:    "Checkout service timeout increased to 8s during failover",
+	SourceID:   "agent:investigator",
+	Confidence: 0.88,
+})
+
+// Inspect conflicts, interference guards, and endorsements before merge
+diff, _ := branch.Diff(ctx)
+fmt.Printf("staged=%d conflicts=%d\n", diff.StagedCount, len(diff.Conflicts))
+
+// Record deduplicated peer endorsements
+_, _ = branch.Endorse(ctx, "agent:reviewer-a", "matches Envoy upstream config")
+_, _ = branch.Endorse(ctx, "agent:reviewer-b", "verified in staging trace")
+
+// Promote into prod-runbook only when 2 distinct agents endorse and 0 conflicts exist
+promo, _ := branch.Promote(ctx, client.BranchPromoteOptions{
+	RequiredQuorum:        2,
+	QueueBlockedForReview: true,
+	Actor:                 "agent:coordinator",
+	Reason:                "post-incident runbook update",
+})
+fmt.Printf("promoted=%v count=%d\n", promo.Promoted, promo.PromotedCount)
+```
+
+## Weighted cross-namespace virtual read views
+
+Combine team, project, and user memory layers in one ranked query with per-layer priority multipliers and optional token budgets.
+
+```go
+view := db.View(
+	client.ViewLayer{Namespace: "user:alice", Weight: 1.0, Mode: client.NSModeAgentMemory},
+	client.ViewLayer{Namespace: "team:platform", Weight: 0.85, Mode: client.NSModeBeliefSystem},
+	client.ViewLayer{Namespace: "org:handbook", Weight: 0.70, Mode: client.NSModeGeneral},
+)
+
+packed, _ := view.RetrieveBudgeted(ctx, client.RetrieveRequest{
+	Text:      "on-call escalation policy",
+	TopK:      10,
+	MaxTokens: 240,
+})
+for _, hit := range packed.Results {
+	fmt.Printf("[%s w=%.2f] score=%.3f %s\n",
+		hit.LayerNamespace, hit.LayerWeight, hit.Score, hit.Node.Properties["text"])
+}
+```
+
+## Sleep consolidation and canonical entity aliases
+
+Resolve surface aliases to canonical entity IDs during writes and GDPR erasure, ingest documents with section and byte-offset citations, and distill episodic clusters into durable semantic summaries.
+
+```go
+ns := db.Namespace("clinical-notes", client.NSModeAgentMemory)
+
+// Register aliases for one canonical entity
+_, _ = ns.RegisterEntityAlias(ctx, "entity:alice-vance", "Dr. A. Vance", "alice@vance.med")
+
+// Chunk a structured Markdown document with byte-offset and section provenance
+docRes, _ := ns.IngestDocument(ctx, client.IngestDocumentRequest{
+	DocumentID: "protocol-v3",
+	SourceID:   "clinical-board",
+	SourceURL:  "https://med.example.internal/protocols/v3",
+	Confidence: 0.92,
+	MaxChars:   600,
+	Text:       "# Triage Protocol\n\nDr. A. Vance leads cardiology escalation.\n\n## Paging\n\nPage on-call within 5 minutes.",
+})
+fmt.Printf("chunks_written=%d\n", docRes.ChunksWritten)
+
+// Distill aged episodic clusters into semantic summary nodes
+consolidation, _ := ns.Consolidate(ctx, client.SleepConsolidateRequest{
+	AgeThreshold:        0,
+	MinClusterSize:      2,
+	SimilarityThreshold: 0.75,
+	ArchiveOriginals:    false,
+})
+fmt.Printf("episodes=%d clusters=%d\n", consolidation.EvaluatedEpisodes, consolidation.ClustersCreated)
+```
+
+## Multi-node Scaled Mode (`ModeScaled`)
+
+Scale horizontally across multiple `contextdb` pods with lag-aware read-replica routing (automatic failover to primary when replication lag exceeds `ReadReplicaMaxLag`), Postgres `LISTEN/NOTIFY` live SSE/gRPC event fan-out, and optional external HTTP vector indexing.
+
+```go
+db, err := client.Open(client.Options{
+	Mode:              client.ModeScaled,
+	DSN:               os.Getenv("CONTEXTDB_DSN"),
+	ReadDSN:           os.Getenv("CONTEXTDB_READ_DSN"),
+	ReadReplicaMaxLag: 5 * time.Second,
+	VectorEndpoint:    os.Getenv("CONTEXTDB_VECTOR_ENDPOINT"), // optional HTTP vector offload
+})
+```
+
+## Interactive CLI shell and MCP `2025-03-26`
+
+Inspect namespaces from your terminal or connect an MCP client (`stdio` or Streamable HTTP):
+
+```bash
+# Interactive REPL supporting use, write, query (Pipe/CQL), conflicts, policy, and audit
+contextdb shell --data-dir ./data --namespace ops --mode belief_system
+
+# MCP 2025-03-26 server exposing Tools, contextdb://{ns}/* Resources, and Prompts
+contextdb mcp serve --data-dir ./data
+```
