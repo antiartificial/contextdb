@@ -219,6 +219,6 @@ Use the embedded Admin UI on observe port `7702` for end-to-end inspection and o
 
 ```bash
 npm run docs:build
-contextdb eval corpus --dataset ./testdata/sample_corpus.jsonl --top-k 5
+contextdb eval corpus --in ./testdata/sample_corpus.jsonl --top-k 5 --min-top1 1.0
 contextdb doctor --url http://127.0.0.1:7701 --observe-url http://127.0.0.1:7702 --sample-write
 ```

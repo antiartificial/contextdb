@@ -125,7 +125,7 @@ contextdb eval ranking --out ranking-eval.json --report
 contextdb eval ranking --markdown-out ranking-eval.md
 contextdb eval ranking --compare previous-ranking-eval.json --diff-markdown
 
-contextdb eval corpus --dataset ./longmemeval_s.jsonl --top-k 5 --min-top1 0.80 --markdown-out eval.md
+contextdb eval corpus --in ./testdata/sample_corpus.jsonl --top-k 5 --min-top1 0.80 --markdown-out eval.md
 ```
 
 ## Explain and debug

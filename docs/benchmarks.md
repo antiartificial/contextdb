@@ -21,7 +21,7 @@ make bench-sourced
 make bench-adversarial
 
 # External JSONL corpus evaluation (LongMemEval-S / LoCoMo / custom JSONL)
-contextdb eval corpus --dataset ./longmemeval_s.jsonl --top-k 5 --min-top1 0.80 --markdown-out eval.md
+contextdb eval corpus --in ./testdata/sample_corpus.jsonl --top-k 5 --min-top1 0.80 --json-out eval.json --markdown-out eval.md
 
 # Representative corpus ranking snapshot and historical diff
 contextdb eval ranking --out ranking-eval.json --markdown-out ranking-eval.md
@@ -45,7 +45,7 @@ Reproduce the CI-verified evaluation suite (`bench/suite_v18_test.go`) comparing
 Use `contextdb eval corpus` (`internal/evalcorpus`) to benchmark external `LongMemEval-S`, `LoCoMo`, or domain-specific JSONL datasets with live OpenAI/local embeddings or offline deterministic hashing:
 
 - Reports **Top-1 accuracy**, **Recall@3**, **MRR**, and **p50/p95 retrieval latency**.
-- Exports machine-readable JSON (`--out`) and Markdown tables (`--markdown-out`).
+- Exports machine-readable JSON (`--json-out` / `--out`) and Markdown tables (`--markdown-out`).
 - Enforces CI quality gates via `--min-top1`.
 
 ## Representative Corpus Ranking Snapshots (`contextdb eval ranking`)
