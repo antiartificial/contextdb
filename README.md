@@ -107,7 +107,7 @@ graph LR
 db := client.MustOpen(client.Options{})
 defer db.Close()
 
-ns := db.Namespace("my-app", namespace.ModeGeneral)
+ns := db.Namespace("my-app", client.NSModeGeneral)
 res, _ := ns.Write(ctx, client.WriteRequest{
     Content:  "Go 1.22 added routing patterns to net/http",
     SourceID: "docs-crawler",  // tracks credibility of this source over time
@@ -190,7 +190,7 @@ ns.LabelSource(ctx, "user:spammer", []string{"troll"})
 // Boost recency for a news-focused query
 results, _ := ns.Retrieve(ctx, client.RetrieveRequest{
     Text: "latest updates", TopK: 10,
-    ScoreParams: core.ScoreParams{SimilarityWeight: 0.3, RecencyWeight: 0.5, ConfidenceWeight: 0.1, UtilityWeight: 0.1},
+    ScoreParams: advanced.ScoreParams{SimilarityWeight: 0.3, RecencyWeight: 0.5, ConfidenceWeight: 0.1, UtilityWeight: 0.1},
 })
 ```
 
@@ -209,7 +209,7 @@ results, _ := ns.Retrieve(ctx, client.RetrieveRequest{
 **[Belief reconciliation](docs/examples.md#belief-reconciliation-when-agents-disagree)** -- When agents disagree, get a structured diff: which claims conflict, the evidence chain for each side, the credibility gap. "Git diff for beliefs." *Typical vector DBs: no belief tracking.*
 
 ```go
-diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
+diff, _ := advanced.ComputeBeliefDiff(ctx, graph, "ops", nil)
 // diff.Conflicts[0].ClaimA: "Deploy uses blue-green" (conf: 0.9, 3 supporters)
 // diff.Conflicts[0].ClaimB: "Deploy uses canary" (conf: 0.7, 1 supporter)
 ```
@@ -228,7 +228,7 @@ diff, _ := retrieval.ComputeBeliefDiff(ctx, graph, "ops", nil)
 
 **[GDPR erasure](docs/examples.md#gdpr-erasure-audit-trailed-right-to-be-forgotten)** -- Audit-trailed right-to-erasure across graph, vectors, KV cache, and event log. Retracts nodes, deletes embeddings, invalidates edges, preserves the audit shape. [Example](docs/examples.md#gdpr-erasure-audit-trailed-right-to-be-forgotten). *Typical vector DBs: manual deletion.*
 
-**[Token-budgeted retrieval](docs/examples.md#multi-replica-postgres-with-token-budgeted-retrieval)** -- Pack retrieval results within a `max_tokens` context window using `RetrieveBudgeted`, returning exact token usage, omission count, and truncation status. *Typical vector DBs: manual chunk truncation in app code.*
+**[Token-budgeted retrieval](docs/examples.md#rag-pipeline-document-retrieval)** -- Pack retrieval results within a `max_tokens` context window using `RetrieveBudgeted`, returning exact token usage, omission count, and truncation status. *Typical vector DBs: manual chunk truncation in app code.*
 
 **[Namespace modes](docs/concepts/namespaces.md)** -- `belief_system`, `agent_memory`, `general`, `procedural`. Each ships tuned defaults for scoring weights, decay rates, and compaction. Switch with one parameter. *Typical vector DBs: one-size-fits-all.*
 
