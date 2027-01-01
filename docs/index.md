@@ -30,7 +30,7 @@ features:
 ---
 
 ::: tip Current release
-contextdb `v3.0.1` provides a lean, stable `/v1` contract across Go, REST, GraphQL, JSON-over-gRPC, MCP `2025-03-26`, Python, and TypeScript ESM across embedded BadgerDB, PostgreSQL + pgvector, and multi-node Scaled Mode.
+contextdb `v3.0.2` provides a lean, stable `/v1` contract across Go, REST, GraphQL, JSON-over-gRPC, MCP `2025-03-26`, Python, and TypeScript ESM across embedded BadgerDB, PostgreSQL + pgvector, and multi-node Scaled Mode.
 :::
 
 <div class="stat-row">

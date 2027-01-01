@@ -22,7 +22,7 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/antiartificial/contextdb
-  tag: "" # defaults to Chart.AppVersion (3.0.1)
+  tag: "" # defaults to Chart.AppVersion (3.0.2)
   pullPolicy: IfNotPresent
 
 service:

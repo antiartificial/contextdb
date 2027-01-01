@@ -2,7 +2,7 @@ package buildinfo
 
 const (
 	// Version is the current contextdb release version.
-	Version = "3.0.1"
+	Version = "3.0.2"
 )
 
 type Feature struct {
@@ -34,7 +34,7 @@ func Current(migrations []Migration) Info {
 		Version:          Version,
 		APIVersion:       "v1",
 		DocsVersion:      Version,
-		Compatibility:    "v3.0.1 lean core (/v1 API compatible; pre-1.0 handoff/receipt/connector scaffolding retired)",
+		Compatibility:    "v3.0.2 lean core (/v1 API compatible; pre-1.0 handoff/receipt/connector scaffolding retired)",
 		LatestMigration:  latestMigration(migrations),
 		Features:         Features(),
 		Migrations:       migrations,

@@ -6,7 +6,7 @@ title: Playground
 
 The hosted kitchen-sink playground is the separate [`antiartificial/context-kitchen-sink`](https://github.com/antiartificial/context-kitchen-sink) app. It provides an interactive web workspace for multi-source credibility, contradiction workflows, agent memory, auditor epistemics, Query DSL exploration, staged branches, virtual views, sleep consolidation, canonical entity aliases, document chunking, and live system checks.
 
-This page is the companion CLI checklist for exercising the same ContextDB `v3.0.1` capabilities against a local server.
+This page is the companion CLI checklist for exercising the same ContextDB `v3.0.2` capabilities against a local server.
 
 ## Start a local server
 

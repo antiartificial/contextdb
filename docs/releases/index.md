@@ -4,12 +4,13 @@ title: Releases
 
 # Releases
 
-[v3.0.1 release](v3.0.1)
+[v3.0.2 release](v3.0.2)
 
 Release notes summarize what changed, why it matters, and which docs to read next. The main docs track the latest stable release; feature tables record the version where major capabilities were introduced.
 
 | Release | Date | Theme |
 |:--------|:-----|:------|
+| [v3.0.2](v3.0.2) | 2027-01-01 | Corpus eval CLI flag ergonomics (`--dataset`, `--top-k`, `--out`), bundled `testdata/sample_corpus.jsonl`, and `README.md` public SDK snippet polish |
 | [v3.0.1](v3.0.1) | 2027-01-01 | Documentation, examples, and playground alignment: removed retired pre-1.0 CLI/webhook references across all guides and added runnable `v3` recipes for Scaled Mode, quorum branches, virtual views, sleep consolidation, entity aliases, MCP `2025-03-26`, and `contextdb shell` |
 | [v3.0.0](v3.0.0) | 2027-01-01 | Lean core and pre-1.0 surface cull: removed dead `client.Options` fields, unused font assets, 111 `v0.x` micro-release pages, pre-1.0 handoff/receipt/connector scaffolding, and redundant synthetic benchmark runners |
 | [v2.0.0](v2.0.0) | 2026-12-31 | Multi-node horizontal scale (Scaled Mode): Postgres `LISTEN/NOTIFY` distributed event bus, migration `008` declarative partitioning + lag-aware read-replica routing, external HTTP vector adapter, lease-partitioned sharded workers |
