@@ -90,7 +90,6 @@ Cache keys are SHA256 hashes of the input text. The cache is thread-safe and avo
 |:-------|:-----|:--------|:------------|
 | `Options.Embedder` | `embedding.Embedder` | `nil` | Embedding provider |
 | `Options.EmbedModel` | `string` | `""` | Model identifier stored as provenance on nodes |
-| `Options.VectorDimensions` | `int` | `1536` | Embedding dimensionality |
 
 When `Embedder` is configured:
 - **Writes** without a `Vector` field will have the `Content` auto-embedded

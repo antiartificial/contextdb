@@ -111,9 +111,8 @@ func Evaluate(ctx context.Context, cases []DatasetCase, embedder embedding.Embed
 
 	for _, tc := range cases {
 		db, err := client.Open(client.Options{
-			Mode:             client.ModeEmbedded,
-			VectorDimensions: embedder.Dimensions(),
-			Embedder:         embedder,
+			Mode:     client.ModeEmbedded,
+			Embedder: embedder,
 		})
 		if err != nil {
 			return nil, err

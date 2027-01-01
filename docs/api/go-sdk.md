@@ -52,14 +52,16 @@ db := client.MustOpen(client.Options{})
 
 | Field | Type | Default | Description |
 |:------|:-----|:--------|:------------|
-| `Mode` | `Mode` | `"embedded"` | Storage backend: `embedded`, `standard`, `remote` |
+| `Mode` | `Mode` | `"embedded"` | Storage backend: `embedded`, `standard`, `scaled`, `remote` |
 | `DataDir` | `string` | `""` | BadgerDB directory (empty = in-memory) |
-| `DSN` | `string` | `""` | Postgres connection string |
+| `DSN` | `string` | `""` | Postgres connection string (`ModeStandard` and `ModeScaled`) |
+| `ReadDSN` | `string` | `""` | Optional Postgres read-replica DSN |
+| `ReadReplicaMaxLag` | `time.Duration` | `0` (`5s` in `ModeScaled`) | Max replication lag before automatic primary failover |
+| `VectorEndpoint` | `string` | `""` | Optional external HTTP vector index endpoint (`ModeScaled`) |
 | `Addr` | `string` | `""` | Remote server address (for `ModeRemote`) |
 | `AuthToken` | `string` | `""` | Bearer token for authenticated remote servers |
 | `UseTLS` | `bool` | `false` | Enable TLS on remote gRPC connections |
 | `CACertFile` | `string` | `""` | Custom CA certificate PEM file for remote TLS |
-| `ObserveAddr` | `string` | `":7702"` | Metrics/pprof server bind address |
 | `Logger` | `*slog.Logger` | `slog.Default()` | Structured logger |
 | `MaxOpenConns` | `int` | `10` | Postgres connection pool size |
 | `ConnectTimeout` | `time.Duration` | `5s` | Backend connection timeout |
@@ -67,7 +69,6 @@ db := client.MustOpen(client.Options{})
 | `LLMProvider` | `extract.Provider` | `nil` | LLM provider for extraction/compaction |
 | `Embedder` | `embedding.Embedder` | `nil` | Auto-embedding provider |
 | `EmbedModel` | `string` | `""` | Embedding model identifier (provenance) |
-| `VectorDimensions` | `int` | `1536` | Embedding dimensionality |
 
 ## Mode constants
 
@@ -75,6 +76,7 @@ db := client.MustOpen(client.Options{})
 const (
     ModeEmbedded Mode = "embedded"  // In-process, zero external deps (memory or BadgerDB)
     ModeStandard Mode = "standard"  // Postgres + pgvector
+    ModeScaled   Mode = "scaled"    // Multi-node Postgres + lag-aware replicas + HTTP vector index
     ModeRemote   Mode = "remote"    // gRPC to contextdb server
 )
 ```

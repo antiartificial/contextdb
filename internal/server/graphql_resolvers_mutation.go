@@ -11,60 +11,6 @@ import (
 	"time"
 )
 
-func (s *GraphQLServer) resolveDeliverReviewHandoffWebhook(p graphql.ResolveParams) (interface{}, error) {
-	ns := graphqlNamespace(p)
-	mode, _ := p.Args["mode"].(string)
-	after, _ := p.Args["after"].(time.Time)
-	owner, _ := p.Args["owner"].(string)
-	level, _ := p.Args["escalationLevel"].(string)
-	limit, _ := p.Args["limit"].(int)
-	targetURL, _ := p.Args["targetUrl"].(string)
-	secret, _ := p.Args["secret"].(string)
-	maxAttempts, _ := p.Args["maxAttempts"].(int)
-	execute, _ := p.Args["execute"].(bool)
-	timeoutMS, _ := p.Args["timeoutMs"].(int)
-	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
-	return h.ReviewHandoffWebhookDeliver(p.Context, client.ReviewHandoffWebhookRequest{
-		ReviewHandoffRequest: client.ReviewHandoffRequest{
-			After:           after,
-			Owner:           owner,
-			EscalationLevel: level,
-			Limit:           limit,
-		},
-		TargetURL:   targetURL,
-		Secret:      secret,
-		MaxAttempts: maxAttempts,
-		Execute:     execute,
-		Timeout:     time.Duration(timeoutMS) * time.Millisecond,
-	})
-}
-
-func (s *GraphQLServer) resolveRetryReviewHandoffWebhook(p graphql.ResolveParams) (interface{}, error) {
-	ns := graphqlNamespace(p)
-	mode, _ := p.Args["mode"].(string)
-	after, _ := p.Args["after"].(time.Time)
-	rawDigestID, _ := p.Args["digestEventId"].(string)
-	digestID, err := uuid.Parse(rawDigestID)
-	if err != nil {
-		return nil, fmt.Errorf("invalid digestEventId: %w", err)
-	}
-	targetURL, _ := p.Args["targetUrl"].(string)
-	secret, _ := p.Args["secret"].(string)
-	maxAttempts, _ := p.Args["maxAttempts"].(int)
-	execute, _ := p.Args["execute"].(bool)
-	timeoutMS, _ := p.Args["timeoutMs"].(int)
-	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
-	return h.ReviewHandoffWebhookRetry(p.Context, client.ReviewHandoffRetryRequest{
-		After:         after,
-		DigestEventID: digestID,
-		TargetURL:     targetURL,
-		Secret:        secret,
-		MaxAttempts:   maxAttempts,
-		Execute:       execute,
-		Timeout:       time.Duration(timeoutMS) * time.Millisecond,
-	})
-}
-
 func (s *GraphQLServer) resolveRecordReviewDecision(p graphql.ResolveParams) (interface{}, error) {
 	ns := graphqlNamespace(p)
 	mode, _ := p.Args["mode"].(string)
@@ -83,13 +29,6 @@ func (s *GraphQLServer) resolveRecordReviewDecision(p graphql.ResolveParams) (in
 		Note:      note,
 		RecheckAt: recheckAt,
 	})
-}
-
-func (s *GraphQLServer) resolveRecordReviewEscalationDigest(p graphql.ResolveParams) (interface{}, error) {
-	ns, mode, req := reviewQueueRequestFromGraphQL(p)
-	note, _ := p.Args["note"].(string)
-	h := s.db.Namespace(ns, resolveModeForGraphQL(mode))
-	return h.RecordReviewEscalationDigest(p.Context, req, note)
 }
 
 func (s *GraphQLServer) resolveFeedbackMutation(action string) graphql.FieldResolveFn {

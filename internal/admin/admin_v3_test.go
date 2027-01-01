@@ -17,7 +17,7 @@ import (
 
 func TestAdminV3LiveEventsSSEAndAPIKeys(t *testing.T) {
 	ctx := context.Background()
-	db, err := client.Open(client.Options{VectorDimensions: 4})
+	db, err := client.Open(client.Options{})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

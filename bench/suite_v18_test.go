@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -39,6 +40,32 @@ func percentileMs(durs []time.Duration, p float64) float64 {
 	return float64(cp[idx].Microseconds()) / 1000.0
 }
 
+func cosineSim(a, b []float32) float64 {
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+func normVec(vals ...float32) []float32 {
+	var sum float64
+	for _, v := range vals {
+		sum += float64(v) * float64(v)
+	}
+	n := float32(math.Sqrt(sum))
+	out := make([]float32, len(vals))
+	for i, v := range vals {
+		out[i] = v / n
+	}
+	return out
+}
+
 // TestBenchmarkSuiteLongMemEvalLoCoMoContradiction runs standardized deterministic
 // evaluation suites modeled on LongMemEval (temporal supersession), LoCoMo (multi-hop
 // conversational recall under token budgets), and Contradiction-Stress (high-conflict
@@ -52,7 +79,7 @@ func TestBenchmarkSuiteLongMemEvalLoCoMoContradiction(t *testing.T) {
 	longMemPlain, longMemCDB := 0, 0
 	var longMemDurs []time.Duration
 	for i := 0; i < longMemCases; i++ {
-		db := client.MustOpen(client.Options{Mode: client.ModeEmbedded, VectorDimensions: 8})
+		db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})
 		ns := db.Namespace("longmemeval", namespace.ModeAgentMemory)
 
 		qVec := normVec(1, 0.1, 0, 0, 0, 0, 0, 0)
@@ -96,7 +123,7 @@ func TestBenchmarkSuiteLongMemEvalLoCoMoContradiction(t *testing.T) {
 	locomoPlain, locomoCDB := 0, 0
 	var locomoDurs []time.Duration
 	for i := 0; i < locomoCases; i++ {
-		db := client.MustOpen(client.Options{Mode: client.ModeEmbedded, VectorDimensions: 8})
+		db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})
 		orgNS := db.Namespace("locomo-shared", namespace.ModeGeneral)
 		sessNS := db.Namespace("locomo-dialog", namespace.ModeAgentMemory)
 
@@ -143,7 +170,7 @@ func TestBenchmarkSuiteLongMemEvalLoCoMoContradiction(t *testing.T) {
 	contraPlain, contraCDB := 0, 0
 	var contraDurs []time.Duration
 	for i := 0; i < contraCases; i++ {
-		db := client.MustOpen(client.Options{Mode: client.ModeEmbedded, VectorDimensions: 8})
+		db := client.MustOpen(client.Options{Mode: client.ModeEmbedded})
 		ns := db.Namespace("contradiction-stress", namespace.ModeBeliefSystem)
 		_ = ns.LabelSource(ctx, "official-runbook", []string{"moderator"})
 		_ = ns.LabelSource(ctx, "rogue-scraper", []string{"untrusted"})

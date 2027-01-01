@@ -147,23 +147,6 @@ type reviewDecisionRequest struct {
 	RecheckAt *time.Time `json:"recheck_at,omitempty"`
 }
 
-type reviewEscalationDigestRequest struct {
-	Mode                            string   `json:"mode"`
-	Note                            string   `json:"note,omitempty"`
-	After                           string   `json:"after,omitempty"`
-	LowConfidenceThreshold          float64  `json:"low_confidence_threshold,omitempty"`
-	SourceTrustThreshold            float64  `json:"source_trust_threshold,omitempty"`
-	SourceTrustDropThreshold        float64  `json:"source_trust_drop_threshold,omitempty"`
-	SourceRefutationThreshold       int      `json:"source_refutation_threshold,omitempty"`
-	EscalationAfterHours            float64  `json:"escalation_after_hours,omitempty"`
-	SourceAnomalyEscalationPriority float64  `json:"source_anomaly_escalation_priority,omitempty"`
-	Types                           []string `json:"types,omitempty"`
-	SourceID                        string   `json:"source_id,omitempty"`
-	Status                          string   `json:"status,omitempty"`
-	Owner                           string   `json:"owner,omitempty"`
-	Limit                           int      `json:"limit,omitempty"`
-}
-
 type gapRequest struct {
 	Mode       string  `json:"mode"`
 	TopK       int     `json:"top_k,omitempty"`
@@ -208,63 +191,6 @@ type reviewQueueResponse struct {
 
 type reviewEscalationDigestResponse struct {
 	Digest client.ReviewEscalationDigest `json:"digest"`
-}
-
-type reviewEscalationDigestsResponse struct {
-	Digests []client.ReviewEscalationDigest `json:"digests"`
-}
-
-type reviewHandoffsResponse struct {
-	Handoffs []client.ReviewEscalationDigest `json:"handoffs"`
-}
-
-type reviewHandoffWebhookPlanRequest struct {
-	Mode            string `json:"mode"`
-	After           string `json:"after,omitempty"`
-	Owner           string `json:"owner,omitempty"`
-	EscalationLevel string `json:"escalation_level,omitempty"`
-	Limit           int    `json:"limit,omitempty"`
-	TargetURL       string `json:"target_url"`
-	Secret          string `json:"secret,omitempty"`
-	MaxAttempts     int    `json:"max_attempts,omitempty"`
-	Execute         bool   `json:"execute,omitempty"`
-	TimeoutMS       int    `json:"timeout_ms,omitempty"`
-}
-
-type reviewHandoffWebhookRetryRequest struct {
-	Mode          string `json:"mode"`
-	After         string `json:"after,omitempty"`
-	DigestEventID string `json:"digest_event_id"`
-	TargetURL     string `json:"target_url"`
-	Secret        string `json:"secret,omitempty"`
-	MaxAttempts   int    `json:"max_attempts,omitempty"`
-	Execute       bool   `json:"execute,omitempty"`
-	TimeoutMS     int    `json:"timeout_ms,omitempty"`
-}
-
-type reviewHandoffWebhookPlanResponse struct {
-	Deliveries []client.ReviewHandoffWebhookDelivery `json:"deliveries"`
-}
-
-type reviewHandoffWebhookRetryResponse struct {
-	Delivery client.ReviewHandoffWebhookDelivery `json:"delivery"`
-}
-
-type reviewHandoffDeliveryReceiptsResponse struct {
-	Receipts []client.ReviewHandoffDeliveryReceipt `json:"receipts"`
-}
-
-type reviewHandoffRetryCandidatesResponse struct {
-	Candidates []client.ReviewHandoffRetryCandidate `json:"candidates"`
-}
-
-type reviewHandoffRetryRecommendationsResponse struct {
-	Recommendations []client.ReviewHandoffRetryRecommendation `json:"recommendations"`
-}
-
-type reviewHandoffRetryFatigueResponse struct {
-	Summaries []client.ReviewHandoffRetryFatigueSummary `json:"summaries"`
-	Presets   []client.ReviewHandoffRetryFatiguePreset  `json:"presets,omitempty"`
 }
 
 type reviewDecisionsResponse struct {

@@ -210,11 +210,9 @@ const (
 	EventEdgeInvalidate         EventType = "edge_invalidate"
 	EventNodeRetract            EventType = "node_retract"
 	EventSourceUpdate           EventType = "source_update"
-	EventFeedback               EventType = "feedback"
-	EventReviewDecision         EventType = "review_decision"
-	EventReviewEscalationDigest EventType = "review_escalation_digest"
-	EventReviewHandoffReceipt   EventType = "review_handoff_delivery_receipt"
-	EventAcquisitionReceipt     EventType = "acquisition_execution_receipt"
+	EventFeedback            EventType = "feedback"
+	EventReviewDecision      EventType = "review_decision"
+	EventAcquisitionReceipt  EventType = "acquisition_execution_receipt"
 	// EventAcquisitionReviewCandidate holds acquisition output awaiting an explicit
 	// operator decision. It never creates a graph node on its own.
 	EventAcquisitionReviewCandidate EventType = "acquisition_review_candidate"

@@ -57,12 +57,6 @@ func main() {
 		case "repair":
 			runRepair(os.Args[2:])
 			return
-		case "connectors":
-			runConnectors(os.Args[2:])
-			return
-		case "docs":
-			runDocs(os.Args[2:])
-			return
 		default:
 			if strings.HasPrefix(os.Args[1], "-") {
 				runServe(os.Args[1:])
@@ -84,12 +78,10 @@ Commands:
   mcp         Run the native Model Context Protocol (MCP) server (stdio or Streamable HTTP)
   shell       Start an interactive Pipe/CQL DSL and epistemics REPL
   doctor      Verify server health, readiness, migrations, and optional local consistency
-  snapshot    Export, import, verify, and rehearse namespace snapshots
+  snapshot    Export, import, and verify namespace snapshots
   worker      Run review worker cycles against a ContextDB server
-  connectors  Serve provider acquisition connectors (openai, xai, anthropic)
-  eval        Run ranking evaluation reports and baseline checks
-  repair      Plan or execute dry-run-first index and cache repairs
-  docs        Verify published schema catalogs
+  eval        Run ranking and real-corpus evaluation reports
+  repair      Plan or execute dry-run-first vector index repairs
   version     Print version and schema migration metadata
   help        Show this help message`)
 }
@@ -195,14 +187,6 @@ func runServe(args []string) {
 		os.Exit(2)
 	}
 	slog.SetDefault(logger)
-
-	if fed, err := parseBoolEnv("CONTEXTDB_FEDERATION_ENABLED", false); err != nil {
-		logger.Error("invalid CONTEXTDB_FEDERATION_ENABLED", "error", err)
-		os.Exit(2)
-	} else if fed {
-		logger.Error("federation was removed in v1.0; use standard Postgres mode for multi-replica deployments and unset CONTEXTDB_FEDERATION_ENABLED")
-		os.Exit(2)
-	}
 
 	embedder, err := buildServerEmbedder(*embedProvider, *embedBaseURL, *embedModel, *embedDims)
 	if err != nil {

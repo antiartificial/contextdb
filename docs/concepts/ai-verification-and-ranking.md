@@ -219,4 +219,3 @@ The dashboard includes ranking evaluation, metrics, baseline deltas, query evide
 - [Epistemics Layer](/concepts/epistemics)
 - [REST API](/api/rest)
 - [Benchmarks](/benchmarks)
-- [Ranking Baseline Retention](/deployment/ranking-baseline-retention-cookbook)

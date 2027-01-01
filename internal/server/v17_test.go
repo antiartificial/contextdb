@@ -11,7 +11,7 @@ import (
 )
 
 func TestV17BranchQuorumAndVirtualViewsREST(t *testing.T) {
-	db, err := client.Open(client.Options{VectorDimensions: 4})
+	db, err := client.Open(client.Options{})
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
