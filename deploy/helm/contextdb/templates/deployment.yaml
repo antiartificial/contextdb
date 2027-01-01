@@ -1,5 +1,5 @@
 {{- if and (eq .Values.config.mode "embedded") (or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled) -}}
-{{- fail "embedded mode uses a ReadWriteOnce BadgerDB volume and cannot run with replicaCount > 1 or autoscaling.enabled; switch config.mode to standard with Postgres for multiple replicas" -}}
+{{- fail "embedded mode uses a ReadWriteOnce BadgerDB volume and cannot run with replicaCount > 1 or autoscaling.enabled; switch config.mode to standard or scaled with Postgres for multiple replicas" -}}
 {{- end -}}
 apiVersion: apps/v1
 kind: Deployment

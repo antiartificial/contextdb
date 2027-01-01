@@ -37,8 +37,9 @@ const (
 	// Set Options.Addr to the server address.
 	ModeRemote Mode = "remote"
 
-	// ModeScaled is reserved for Qdrant/Redis/Postgres deployments.
-	// This build does not wire those stores together and rejects the mode.
+	// ModeScaled enables horizontally scaled multi-node deployments backed by
+	// PostgreSQL, optional lag-aware read replicas, optional external HTTP
+	// vector indexing, distributed event fan-out, and lease-partitioned workers.
 	ModeScaled Mode = "scaled"
 )
 
@@ -52,9 +53,21 @@ type Options struct {
 	DSN string
 
 	// ReadDSN is an optional Postgres read-replica connection string for
-	// ModeStandard. When set, read queries route to the replica pool while
-	// writes, deduplication checks, and coordination leases stay on primary.
+	// ModeStandard and ModeScaled. When set, read queries route to the replica
+	// pool while writes, deduplication checks, and coordination leases stay on primary.
 	ReadDSN string
+
+	// ReadReplicaMaxLag sets the maximum tolerated streaming replication lag
+	// before read queries fail over automatically to primary. Defaults to 5s
+	// in ModeScaled when ReadDSN is configured.
+	ReadReplicaMaxLag time.Duration
+
+	// VectorEndpoint optionally routes vector indexing and ANN search to an
+	// external HTTP vector service (e.g. Qdrant/Milvus HTTP proxy) in ModeScaled.
+	VectorEndpoint string
+
+	// VectorAPIKey is an optional bearer token for VectorEndpoint.
+	VectorAPIKey string
 
 	// Reranker is an optional second-stage reranker (e.g. retrieval.HTTPReranker
 	// or retrieval.LLMReranker) applied after hybrid fusion.
@@ -264,7 +277,10 @@ func (db *DB) connect() error {
 		return db.connectRemote()
 
 	case ModeScaled:
-		return fmt.Errorf("scaled mode is not supported by this build; use standard mode for Postgres/pgvector")
+		if strings.TrimSpace(db.opts.DSN) == "" {
+			return fmt.Errorf("scaled mode requires a Postgres DSN")
+		}
+		return db.connectPostgres()
 
 	default:
 		return fmt.Errorf("unknown mode: %q", db.opts.Mode)
@@ -346,6 +362,18 @@ func (db *DB) connectPostgres() error {
 	db.log = pgstore.NewEventLog(inner)
 	db.pingFn = inner.Ping
 
+	if endpoint := strings.TrimSpace(db.opts.VectorEndpoint); endpoint != "" {
+		httpVecs, err := store.NewHTTPVectorIndex(store.HTTPVectorConfig{
+			Endpoint: endpoint,
+			APIKey:   db.opts.VectorAPIKey,
+		})
+		if err != nil {
+			pool.Close()
+			return fmt.Errorf("configure external vector index: %w", err)
+		}
+		db.vecs = httpVecs
+	}
+
 	if readDSN := strings.TrimSpace(db.opts.ReadDSN); readDSN != "" {
 		readPool, err := pgstore.NewPool(ctx, readDSN, db.opts.MaxOpenConns)
 		if err != nil {
@@ -354,10 +382,24 @@ func (db *DB) connectPostgres() error {
 		}
 		db.closers = append(db.closers, readPool)
 		rInner := readPool.Inner()
-		db.graph = store.NewReadReplicaGraphStore(db.graph, pgstore.NewGraphStore(rInner))
-		db.vecs = store.NewReadReplicaVectorIndex(db.vecs, pgstore.NewVectorIndex(rInner))
+		maxLag := db.opts.ReadReplicaMaxLag
+		if maxLag == 0 && db.opts.Mode == ModeScaled {
+			maxLag = 5 * time.Second
+		}
+		if maxLag > 0 {
+			monitor := store.NewReplicaLagMonitor(pgstore.NewReplicaLagProbe(rInner), store.ReplicaLagConfig{MaxLag: maxLag})
+			db.graph = store.NewLagAwareReadReplicaGraphStore(db.graph, pgstore.NewGraphStore(rInner), monitor)
+			if strings.TrimSpace(db.opts.VectorEndpoint) == "" {
+				db.vecs = store.NewLagAwareReadReplicaVectorIndex(db.vecs, pgstore.NewVectorIndex(rInner), monitor)
+			}
+		} else {
+			db.graph = store.NewReadReplicaGraphStore(db.graph, pgstore.NewGraphStore(rInner))
+			if strings.TrimSpace(db.opts.VectorEndpoint) == "" {
+				db.vecs = store.NewReadReplicaVectorIndex(db.vecs, pgstore.NewVectorIndex(rInner))
+			}
+		}
 	}
-	db.logger.Info("contextdb connected", "mode", "standard", "storage", "postgres", "hnsw_dims", db.opts.PostgresHNSWDims, "read_replica", strings.TrimSpace(db.opts.ReadDSN) != "")
+	db.logger.Info("contextdb connected", "mode", string(db.opts.Mode), "storage", "postgres", "hnsw_dims", db.opts.PostgresHNSWDims, "read_replica", strings.TrimSpace(db.opts.ReadDSN) != "", "external_vector", strings.TrimSpace(db.opts.VectorEndpoint) != "")
 	return nil
 }
 

@@ -6,12 +6,25 @@ import (
 )
 
 func TestExplicitBackendModesFailClosed(t *testing.T) {
-	for _, opts := range []Options{{Mode: ModeStandard}, {Mode: ModeStandard, DSN: "  "}, {Mode: ModeScaled}, {Mode: ModeScaled, DSN: "postgres://unused"}} {
+	for _, opts := range []Options{
+		{Mode: ModeStandard},
+		{Mode: ModeStandard, DSN: "  "},
+		{Mode: ModeScaled},
+		{Mode: ModeScaled, DSN: "  "},
+	} {
 		db, err := Open(opts)
 		if err == nil {
 			db.Close()
 			t.Fatalf("mode %q unexpectedly opened", opts.Mode)
 		}
+	}
+	// ModeScaled with a DSN attempts a real Postgres connection rather than
+	// returning an unsupported-mode stub error.
+	if db, err := Open(Options{Mode: ModeScaled, DSN: "postgres://invalid-host-contextdb:1/db", ConnectTimeout: 100_000_000}); err == nil {
+		db.Close()
+		t.Fatal("expected unreachable Postgres DSN to fail")
+	} else if strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("ModeScaled should be active, got: %v", err)
 	}
 }
 

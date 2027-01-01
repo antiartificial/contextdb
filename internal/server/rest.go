@@ -17,7 +17,7 @@ import (
 
 type RESTServer struct {
 	db             *client.DB
-	broker         *EventBroker
+	broker         EventBus
 	quotas         *TenantQuotaManager
 	gdprMu         sync.Mutex
 	gdprSigningKey string
@@ -32,6 +32,14 @@ func NewRESTServer(db *client.DB) *RESTServer {
 		broker: NewEventBroker(),
 		quotas: NewTenantQuotaManager(kv),
 	}
+}
+
+// WithEventBus attaches a custom or distributed EventBus for live event fan-out.
+func (s *RESTServer) WithEventBus(bus EventBus) *RESTServer {
+	if bus != nil {
+		s.broker = bus
+	}
+	return s
 }
 
 // Handler returns an http.Handler with all REST routes.

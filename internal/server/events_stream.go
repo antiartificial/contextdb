@@ -135,7 +135,7 @@ func (f eventStreamFilter) matches(ev store.Event) bool {
 func streamNamespaceEvents(
 	ctx context.Context,
 	evlog store.EventLog,
-	broker *EventBroker,
+	broker EventBus,
 	ns string,
 	since time.Time,
 	lastEventID string,
